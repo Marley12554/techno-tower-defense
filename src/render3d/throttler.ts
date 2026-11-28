@@ -5,7 +5,7 @@
  * of the pylon heads into the ring, later).
  *
  * Growth, part by part (nothing that appears is ever removed):
- * - aperture: a real iris (pivoting blades under a housing). 6 blades > 8 blades
+ * - aperture: a real iris (pivoting blades under a housing). 9 long curved blades > 12
  *   > + a second, counter-rotating choke stage above the first (two-stage valve).
  * - actuator ring: the housing turns to drive the blades. Mk I a plain ring with
  *   index marks > Mk II a toothed ring driven by four pinions.
@@ -14,7 +14,7 @@
  *   uprights continue into pylons that carry the upper choke stage and, on
  *   hydraulic rams, the energy ring (the +25% amplifier).
  * - core: sunk in the throat when idle (visible through the open iris) > rises
- *   on a spindle when a hostile is near and the iris closes behind it > rises
+ *   on a spindle when a hostile is near and the iris closes smoothly behind it > rises
  *   through both stages into the ring, which the rams lower to meet it.
  * - footing: plinth > + base ring with inlaid light > + braced foundation with
  *   corner pads and lit side strips; the drum vents light up.
@@ -27,10 +27,10 @@ import { Tower3D } from './core';
 const D = Math.PI / 180;
 const DRUM_R = 0.17, DRUM_H = 0.12, PLINTH_R = 0.22, PLINTH_H = 0.04, BASE_H = 0.03, FOUND_H = 0.025, ARM_R = 0.255;
 const THROAT_R = 0.15, THROAT_D = 0.06;
-const BEZ_R = DRUM_R + 0.004, BEZ_H = 0.016, BEZ_IN = 0.118;
+const BEZ_R = DRUM_R + 0.004, BEZ_H = 0.02, BEZ_IN = 0.11;
 const CORE_R = 0.034;
 /** Upper choke stage (Mk III). */
-const UP_R = 0.145, UP_H = 0.026, UP_IN = 0.094, UP_GAP = 0.09;
+const UP_R = 0.145, UP_H = 0.026, UP_IN = 0.09, UP_GAP = 0.09;
 const PYL_H = 0.11, RAM_IDLE = 0.05, RAM_ENG = 0.008;
 const TURN = 0.6; // actuator ring travel, radians, open > closed
 
@@ -64,8 +64,6 @@ export class Throttler extends Tower3D {
   private ringG: THREE.Group | null = null;
   private ringMats: THREE.MeshBasicMaterial[] = [];
   private ringY0 = 0;
-  private steps = 0;
-  private stepT = 0;
   private close = 0;
   private rise = 0;
   private drop = 0;
@@ -126,7 +124,7 @@ export class Throttler extends Tower3D {
     at(annulus(0, THROAT_R, MAT.well), 0, top - THROAT_D, 0, r);
 
     /* ------------------------------------------------------- lower iris */
-    this.lower = new Aperture({ n: T === 1 ? 6 : 8, rp: 0.14, open: 0.122, closed: 0.018, ro: 0.158, len: 0.152, mat: bladeMat });
+    this.lower = new Aperture({ n: T === 1 ? 9 : 12, span: T === 1 ? 150 : 130, open: 0.124, closed: 0.016, ro: 0.168, mat: bladeMat });
     at(this.lower.group, 0, top + 0.002, 0, r);
 
     /* ------------------------------------- actuator ring (turns the blades) */
@@ -226,7 +224,7 @@ export class Throttler extends Tower3D {
       joint(at(ring(UP_R, 0.004, GEN.trim, 64), 0, UP_H - 0.001, 0, u));
       joint(at(ring(UP_IN + 0.003, 0.0025, GEN.trim, 64), 0, UP_H, 0, u));
       joint(at(ring(UP_R + 0.001, 0.003, trimMat, 64), 0, UP_H * 0.45, 0, u)); // inlaid light
-      this.upper = new Aperture({ n: 8, rp: 0.122, open: 0.1, closed: 0.018, ro: 0.138, len: 0.132, mat: bladeMat, dir: -1 });
+      this.upper = new Aperture({ n: 12, span: 130, open: 0.102, closed: 0.016, ro: 0.138, rise: 0.0075, mat: bladeMat, dir: -1 });
       at(this.upper.group, 0, 0.008, 0, u);
     }
 
@@ -248,7 +246,7 @@ export class Throttler extends Tower3D {
       this.coreRise = this.ringY0 - (RAM_IDLE - RAM_ENG) - this.coreY0;
     } else {
       // high enough that the closed iris (and its housing) sits under the core
-      this.coreRise = [0.088, 0.11][T - 1];
+      this.coreRise = [0.096, 0.116][T - 1];
     }
 
     /* ------------------------------------------------------ ground field */
@@ -289,19 +287,15 @@ export class Throttler extends Tower3D {
     this.breath += dt * Math.PI * 2 * 0.14;
     const b = 0.5 + 0.5 * Math.sin(this.breath);
 
-    // the core rises first; the iris closes behind it in three heavy steps, and must be
+    // the core rises first; once it is clear the iris closes smoothly behind it, and it must be
     // open again before the core sinks back into the throat
-    const holdUp = near || this.steps > 0 || this.close > 0.03;
-    this.rise += ((holdUp ? 1 : 0) - this.rise) * Math.min(1, dt * 1.1);
-    this.stepT -= dt;
-    if (this.stepT <= 0) {
-      if (near && this.rise > 0.9 && this.steps < 3) { this.steps++; this.stepT = 0.6; }
-      else if (!near && this.steps > 0) { this.steps--; this.stepT = 0.45; }
-    }
-    this.close += (this.steps / 3 - this.close) * Math.min(1, dt * 6);
-    const c = Math.min(1, this.close + 0.06 * b * (1 - this.close)); // idle: the blades breathe at the edge of the opening
+    this.rise += ((near || this.close > 0.02 ? 1 : 0) - this.rise) * Math.min(1, dt * 1.1);
+    const shut = near && this.rise > 0.9;
+    this.close = Math.max(0, Math.min(1, this.close + (shut ? dt / 1.6 : -dt / 1.2)));
+    const sm = this.close * this.close * (3 - 2 * this.close);
+    const c = Math.min(1, sm + 0.04 * b * (1 - sm)); // idle: the blades breathe at the edge of the opening
     this.lower.set(c);
-    this.upper?.set(Math.min(1, c * 1.15));
+    this.upper?.set(c);
     this.bezel.rotation.y = c * TURN;
     for (const p of this.pinions) p.rotation.y = -c * TURN * ((BEZ_R + 0.003) / 0.013);
 
