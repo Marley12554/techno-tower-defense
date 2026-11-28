@@ -19,9 +19,10 @@
  * - bolts > drive units > pylons: 4 bolt heads > 4 drive units on a base ring
  *   (jaw gripping the drum, gearbox, finned motor can over a pinion meshing with
  *   the ring) > the uprights continue into pylons that carry the upper choke
- *   stage and, on hydraulic rams, lens emitters: throttling, the rams lower the
- *   heads and four steady beams ignite and pinch the jet into a waist (the
- *   converging clamp, the +25% amplifier).
+ *   stage and, on hydraulic rams, lens emitters facing out and down: throttling,
+ *   the rams lift the heads and each lens casts a faint curtain of light that
+ *   flows outward over the range and pours down at its edge (a waterfall over
+ *   the slow zone). Malware inside it is exposed: the +25% amplifier.
  * - footing: plinth > + base ring with inlaid light > + braced foundation with
  *   corner pads and lit side strips; the drum vents light up.
  */
@@ -37,19 +38,34 @@ const THROAT_R = 0.15, THROAT_D = 0.06;
 const BEZ_R = DRUM_R + 0.004, BEZ_H = 0.02, BEZ_IN = 0.11;
 /** Upper choke stage (Mk III). */
 const UP_R = 0.145, UP_H = 0.026, UP_IN = 0.09, UP_GAP = 0.09;
-const PYL_H = 0.11, RAM_IDLE = 0.05, RAM_ENG = 0.008;
+const PYL_H = 0.11, RAM_LOW = 0.008, RAM_HIGH = 0.05;
 const TURN = 0.6; // actuator ring travel, radians, open > closed
 /** Irises rest partly closed so the blades read as an iris, not a plain hole. */
 const REST = 0.4;
 
-const BEAM_VS = `varying float vY; void main() { vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-/** Steady beam with light flowing slowly inward along it (calm, not electric). */
-const BEAM_FS = `
-uniform float uT; uniform float uLen; uniform float uOpacity; uniform vec3 uColor; varying float vY;
+const FALL_VS = `
+uniform vec3 uEm; uniform float uR; uniform float uA; uniform float uSpan; varying vec2 vUv;
 void main() {
-  float f = fract(vY * uLen * 12.0 - uT * 1.1);
-  float flow = smoothstep(0.55, 1.0, f) * smoothstep(1.0, 0.92, f);
-  gl_FragColor = vec4(uColor * uOpacity * (0.7 + 0.6 * flow), 1.0);
+  float u = position.x, v = position.y;
+  float ang = uA + v * uSpan;
+  vec2 g = vec2(sin(ang), cos(ang)) * uR;
+  vec3 p = vec3(mix(uEm.x, g.x, u), mix(0.012, uEm.y, 1.0 - u * u * u), mix(uEm.z, g.y, u));
+  vUv = vec2(u, v);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+}`;
+/** A curtain of light flowing outward from a lens and pouring down at the edge of the range. */
+const FALL_FS = `
+uniform float uT; uniform float uOpacity; uniform vec3 uColor; varying vec2 vUv;
+float hash(float n) { return fract(sin(n * 91.7) * 43758.5453); }
+void main() {
+  float u = vUv.x;
+  float c = (vUv.y * 0.5 + 0.5) * 16.0, ci = floor(c), cx = abs(fract(c) - 0.5);
+  float line = 1.0 - smoothstep(0.04, 0.3, cx);
+  float r1 = hash(ci);
+  float f = fract(u * (2.2 + r1 * 1.2) - uT * (0.3 + r1 * 0.2) + r1 * 7.0);
+  float streak = smoothstep(0.25, 1.0, f) * smoothstep(1.0, 0.95, f);
+  float fade = smoothstep(0.0, 0.12, u) * (0.35 + 0.65 * smoothstep(0.6, 0.95, u)) * smoothstep(1.0, 0.97, u);
+  gl_FragColor = vec4(uColor * (0.3 + streak * line * 0.9) * fade * uOpacity, 1.0);
 }`;
 
 const FIELD_VS = `varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
@@ -81,9 +97,10 @@ export class Throttler extends Tower3D {
   private throttled: [number, number] = [0.03, 0.02];
   private field: THREE.Mesh;
   private fieldU = { uT: { value: 0 }, uOpacity: { value: 0.035 }, uColor: { value: ROLE.sup.clone() } };
-  private bands: { core: THREE.Mesh; soft: THREE.Mesh; anchor: THREE.Object3D }[] = [];
-  private beamU = { core: { uT: { value: 0 }, uLen: { value: 0.2 }, uOpacity: { value: 0 }, uColor: { value: ROLE.sup.clone().multiplyScalar(1.9) } }, soft: { uT: { value: 0 }, uLen: { value: 0.2 }, uOpacity: { value: 0 }, uColor: { value: ROLE.sup.clone() } } };
-  private ignite = 0;
+  private lenses: THREE.Object3D[] = [];
+  private falls: { u: Record<string, { value: unknown }>; lens: THREE.Object3D }[] = [];
+  /** Mk III: malware inside the falling light is exposed (takes +25%); the lab shows it on its packets. */
+  readonly amplifies: boolean;
   private holeL = 0;
   private holeU = 0;
   private padMat!: THREE.MeshStandardMaterial;
@@ -94,6 +111,7 @@ export class Throttler extends Tower3D {
   constructor(readonly tier: 1 | 2 | 3) {
     super();
     const col = ROLE.sup, T = tier, r = this.root;
+    this.amplifies = T === 3;
     this.coreMat = this.addGlow(col, 0.45, 1.6);
     const trimMat = this.addGlow(col, 0.35, 1.8);
     const padMat = (this.padMat = this.addGlow(col, 0.5, 2.6));
@@ -229,12 +247,12 @@ export class Throttler extends Tower3D {
           const head = at(new THREE.Group(), 0, pTop, 0, g);
           joint(at(box(0.054, 0.036, 0.054, GEN.armor, 0.007), 0, 0, 0, head));
           joint(at(box(0.058, 0.006, 0.058, GEN.trim, 0.002), 0, 0.033, 0, head));
-          // beam emitter facing the core: a short barrel with a lit lens
-          const em = at(new THREE.Group(), 0, 0.018, -0.027, head);
-          em.rotation.y = Math.PI; // barrels run along +Z; this one faces the core
+          // lens emitter facing out and down over the range: a short barrel with a lit lens
+          const em = at(new THREE.Group(), 0, 0.018, 0.027, head);
+          em.rotation.x = 0.55; // barrels run along +Z (outward here); tipped down toward the board
           joint(at(barrel(0.012, 0.011, GEN.trim), 0, 0, 0, em));
           joint(at(barrel(0.0085, 0.002, padMat), 0, 0, 0.011, em));
-          this.bands.push({ core: null!, soft: null!, anchor: at(new THREE.Object3D(), 0, 0.018, -0.041, head) });
+          this.lenses.push(at(new THREE.Object3D(), 0, 0, 0.014, em));
           this.rams.push({ ram, head, base: pTop });
           // arm carrying the upper choke stage
           const az0 = -0.021, az1 = -(ARM_R - UP_R) - 0.004;
@@ -262,18 +280,22 @@ export class Throttler extends Tower3D {
       at(this.chamber.mesh, 0, top + 0.004, 0, r);
     }
 
-    /* ------------------------------------------- converging clamp (Mk III) */
-    // the pylon heads' lens emitters each project a steady beam that pinches the jet into a waist:
-    // the +25% amplifier. (Mk IV's deadbolts will run along these beams.)
+    /* ------------------------------------- falling light over the range (Mk III) */
     if (T === 3) {
-      const mk = (u: typeof this.beamU.core) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: BEAM_VS, fragmentShader: BEAM_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
-      const g1 = new THREE.CylinderGeometry(0.0028, 0.0028, 1, 8, 1, true); g1.translate(0, 0.5, 0);
-      const g2 = new THREE.CylinderGeometry(0.009, 0.009, 1, 10, 1, true); g2.translate(0, 0.5, 0);
-      const m1 = mk(this.beamU.core), m2 = mk(this.beamU.soft);
-      for (const bd of this.bands) {
-        bd.core = new THREE.Mesh(g1, m1); bd.soft = new THREE.Mesh(g2, m2);
-        for (const m of [bd.core, bd.soft]) { m.renderOrder = 3; m.visible = false; r.add(m); }
-      }
+      const geo = new THREE.BufferGeometry();
+      const NU = 26, NV = 18, pos: number[] = [], idx: number[] = [];
+      for (let i = 0; i <= NU; i++) for (let j = 0; j <= NV; j++) pos.push(i / NU, (j / NV) * 2 - 1, 0);
+      for (let i = 0; i < NU; i++) for (let j = 0; j < NV; j++) { const a = i * (NV + 1) + j, c = a + NV + 1; idx.push(a, c, a + 1, a + 1, c, c + 1); }
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      this.lenses.forEach((lens, k) => {
+        const u = { uEm: { value: new THREE.Vector3() }, uR: { value: this.range * 0.98 }, uA: { value: 45 * D + k * 90 * D }, uSpan: { value: 45 * D }, uT: { value: Math.random() * 5 }, uOpacity: { value: 0.03 }, uColor: { value: col.clone().multiplyScalar(1.2) } };
+        const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: u, vertexShader: FALL_VS, fragmentShader: FALL_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+        m.frustumCulled = false;
+        m.renderOrder = 2;
+        r.add(m);
+        this.falls.push({ u, lens });
+      });
     }
 
     /* ------------------------------------------------------ ground field */
@@ -347,10 +369,10 @@ export class Throttler extends Tower3D {
     }
     this.coreMat.emissiveIntensity += b * 0.3 * (1 - this.alert);
 
-    // Mk III: the rams lower the emitter heads while throttling
+    // Mk III: the rams lift the lens heads while throttling
     this.drop += ((near ? 1 : 0) - this.drop) * Math.min(1, dt * 1.1);
     const ed = this.drop * this.drop * (3 - 2 * this.drop);
-    const ramLen = RAM_IDLE + (RAM_ENG - RAM_IDLE) * ed;
+    const ramLen = RAM_LOW + (RAM_HIGH - RAM_LOW) * ed;
     for (const { ram, head, base } of this.rams) { ram.scale.y = ramLen; head.position.y = base + ramLen; }
 
     // field: drifts inward slowly; faster and brighter while throttling
@@ -358,28 +380,15 @@ export class Throttler extends Tower3D {
     this.fieldU.uT.value = this.drift;
     this.fieldU.uOpacity.value = 0.035 + this.alert * 0.07 + b * 0.01;
 
-    // clamp beams: off while idle; once the heads are down they ignite, running from each emitter to
-    // the jet in a fraction of a second, and pinch it into a waist while it throttles
-    if (this.bands.length) {
-      const set = near && this.drop > 0.95 && this.meter > 0.8;
-      this.ignite = Math.max(0, Math.min(1, this.ignite + (set ? dt / 0.2 : -dt / 0.25)));
-      const from = new THREE.Vector3(), d = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), aim = new THREE.Vector3();
+    // the falling light: faint while idle, stronger while throttling; it flows outward and pours over the edge
+    if (this.falls.length) {
       this.root.updateMatrixWorld();
-      let len = 0, pinchY = 0;
-      for (const bd of this.bands) {
-        this.root.worldToLocal(bd.anchor.getWorldPosition(from));
-        pinchY = from.y;
-        d.subVectors(aim.set(0, from.y, 0), from);
-        len = Math.max(0.001, d.length() - this.plume.u.uRadius.value * 0.5);
-        d.normalize();
-        for (const m of [bd.core, bd.soft]) { m.visible = this.ignite > 0.001; m.position.copy(from); m.quaternion.setFromUnitVectors(up, d); m.scale.set(1, len * this.ignite, 1); }
+      for (const f of this.falls) {
+        this.root.worldToLocal(f.lens.getWorldPosition(f.u.uEm.value as THREE.Vector3));
+        (f.u.uT as { value: number }).value += dt * (0.8 + this.alert * 0.6);
+        (f.u.uOpacity as { value: number }).value = 0.03 + this.alert * 0.04 + b * 0.006;
       }
-      for (const u of [this.beamU.core, this.beamU.soft]) { u.uT.value += dt; u.uLen.value = len * this.ignite; }
-      this.beamU.core.uOpacity.value = 0.9 * Math.min(1, this.ignite * 1.5);
-      this.beamU.soft.uOpacity.value = (0.16 + b * 0.03) * Math.min(1, this.ignite * 1.5);
-      this.padMat.emissiveIntensity += this.ignite * 0.8;
-      this.plume.u.uPinch.value = (pinchY - this.plumeY) / this.plume.u.uHeight.value;
-      this.plume.u.uWaist.value = 0.55 * this.ignite;
+      this.padMat.emissiveIntensity += this.alert * 0.6;
     }
     void t;
   }

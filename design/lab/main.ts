@@ -236,22 +236,26 @@ function buildWorld(): void {
 
 /* ---------------------------------------------------------- test packets */
 // Invincible: hits strip layers, layers regrow, nothing dies. Shows layered health without emptying the board.
-interface Packet { g: THREE.Group; core: THREE.Mesh; coreMat: THREE.MeshStandardMaterial; shells: THREE.Mesh[]; mats: THREE.MeshStandardMaterial[]; shadow: THREE.Mesh; pool: THREE.Mesh; layers: number; hits: number; regrow: number; dist: number; pos: THREE.Vector3 }
+interface Packet { g: THREE.Group; core: THREE.Mesh; coreMat: THREE.MeshStandardMaterial; shells: THREE.Mesh[]; mats: THREE.MeshStandardMaterial[]; cracks: THREE.LineSegments[]; exposed: number; shadow: THREE.Mesh; pool: THREE.Mesh; layers: number; hits: number; regrow: number; dist: number; pos: THREE.Vector3 }
 const packets: Packet[] = [];
 for (let i = 0; i < 1; i++) {
   const g = new THREE.Group();
   const coreMat = glow(ROLE.hot, 3.2);
   const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.055, 0), coreMat);
   g.add(core);
-  const shells: THREE.Mesh[] = [], mats: THREE.MeshStandardMaterial[] = [];
+  const shells: THREE.Mesh[] = [], mats: THREE.MeshStandardMaterial[] = [], cracks: THREE.LineSegments[] = [];
   for (let k = 0; k < 3; k++) {
     const m = new THREE.MeshStandardMaterial({ color: '#2a0b0d', emissive: ROLE.hot, emissiveIntensity: 0.9 - k * 0.2, transparent: true, opacity: 0.42 - k * 0.08, metalness: 0.2, roughness: 0.3, depthWrite: false });
     const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.1 + k * 0.055, 0), m);
     mats.push(m); shells.push(s); g.add(s);
+    // exposed by a Mk III Throttler: the shell's seams crack open in violet
+    const cr = new THREE.LineSegments(new THREE.EdgesGeometry(s.geometry), new THREE.LineBasicMaterial({ color: ROLE.sup.clone().multiplyScalar(1.6), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    cr.scale.setScalar(1.01);
+    s.add(cr); cracks.push(cr);
   }
   const shadow = contactShadow(0.16), pool = lightPool(ROLE.hot, 0.5);
   scene.add(g, shadow, pool);
-  packets.push({ g, core, coreMat, shells, mats, shadow, pool, layers: 3, hits: 0, regrow: 0, dist: 0, pos: g.position });
+  packets.push({ g, core, coreMat, shells, mats, cracks, exposed: 0, shadow, pool, layers: 3, hits: 0, regrow: 0, dist: 0, pos: g.position });
 }
 
 /* ----------------------------------------------------------------- effects */
@@ -541,6 +545,12 @@ function frame(now: number): void {
     if (pinned === slots.indexOf(s)) ts.unshift(pinPos.set(s.x + 0.9, 0.12, s.z + 0.9));
     s.tower.update(dt, tAcc, solo === null || slots[solo] === s ? ts : []);
     for (const l of s.tower.locks) lockSet.add(l);
+  }
+  // malware inside a Mk III Throttler's falling light is exposed: shells loosen, seams crack open in violet
+  for (const p of packets) {
+    const amp = slots.some((s) => (s.tower as unknown as { amplifies?: boolean; alert: number }).amplifies && (s.tower as unknown as { alert: number }).alert > 0.5 && Math.hypot(p.pos.x - s.x, p.pos.z - s.z) <= s.tower.range && (solo === null || slots[solo] === s));
+    p.exposed += ((amp ? 1 : 0) - p.exposed) * Math.min(1, dt * 3);
+    p.shells.forEach((sh, k) => { sh.scale.setScalar(1 + 0.07 * p.exposed); (p.cracks[k].material as THREE.LineBasicMaterial).opacity = 0.9 * p.exposed; });
   }
   const locks = [...lockSet];
   while (brackets.length < locks.length) brackets.push(bracket());
