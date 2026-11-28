@@ -1,8 +1,8 @@
 /**
  * Throttler (round 11): a heavy valve that pinches the link. Calm, heavy,
  * inevitable: it never looks at anything. Four-fold symmetry (the Inspector is
- * three-fold). Designed backwards from Mk IV DEADLOCK (deadbolts that slide out
- * of the pylon heads into the ring, later).
+ * three-fold). Designed backwards from Mk IV DEADLOCK (deadbolts that run out
+ * of the pylon heads along the clamp bands and lock the core, later).
  *
  * Growth, part by part (nothing that appears is ever removed):
  * - aperture: a real iris (pivoting blades under a housing). 9 long curved blades > 12
@@ -12,10 +12,12 @@
  * - bolts > drive units > pylons: 4 bolt heads > 4 drive units on a base ring
  *   (jaw gripping the drum, motor housing, pinion meshing with the ring) > the
  *   uprights continue into pylons that carry the upper choke stage and, on
- *   hydraulic rams, the energy ring (the +25% amplifier).
+ *   hydraulic rams, emitters whose energy bands converge on the core (the
+ *   +25% amplifier).
  * - core: sunk in the throat when idle (visible through the open iris) > rises
  *   on a spindle when a hostile is near and the iris closes smoothly behind it > rises
- *   through both stages into the ring, which the rams lower to meet it.
+ *   through both stages, and the rams lower the emitters until their bands
+ *   reach in and pin it.
  * - footing: plinth > + base ring with inlaid light > + braced foundation with
  *   corner pads and lit side strips; the drum vents light up.
  */
@@ -61,9 +63,10 @@ export class Throttler extends Tower3D {
   private spindles: THREE.Object3D[] = [];
   private field: THREE.Mesh;
   private fieldU = { uT: { value: 0 }, uOpacity: { value: 0.035 }, uColor: { value: ROLE.sup.clone() } };
-  private ringG: THREE.Group | null = null;
-  private ringMats: THREE.MeshBasicMaterial[] = [];
+  private bands: { core: THREE.Mesh; soft: THREE.Mesh; glint: THREE.Mesh; anchor: THREE.Object3D; k: number }[] = [];
+  private bandMats: THREE.MeshBasicMaterial[] = [];
   private ringY0 = 0;
+  private bandT = 0;
   private close = 0;
   private rise = 0;
   private drop = 0;
@@ -204,7 +207,8 @@ export class Throttler extends Tower3D {
           const head = at(new THREE.Group(), 0, pTop, 0, g);
           joint(at(box(0.054, 0.036, 0.054, GEN.armor, 0.007), 0, 0, 0, head));
           joint(at(box(0.058, 0.006, 0.058, GEN.trim, 0.002), 0, 0.033, 0, head));
-          joint(at(box(0.032, 0.02, 0.006, padMat, 0.002), 0, 0.008, -0.027, head)); // emitter pad, faces the ring
+          joint(at(box(0.032, 0.02, 0.006, padMat, 0.002), 0, 0.008, -0.027, head)); // emitter pad, faces the core
+          this.bands.push({ core: null!, soft: null!, glint: null!, anchor: at(new THREE.Object3D(), 0, 0.018, -0.031, head), k });
           this.rams.push({ ram, head, base: pTop });
           // arm carrying the upper choke stage
           const az0 = -0.021, az1 = -(ARM_R - UP_R) - 0.004;
@@ -228,21 +232,23 @@ export class Throttler extends Tower3D {
       at(this.upper.group, 0, 0.008, 0, u);
     }
 
-    /* --------------------------------------------------- energy ring (Mk III) */
+    /* ------------------------------------------- converging clamp (Mk III) */
+    // the pylon heads' emitters each project a tapering band of energy that reaches in and pins the
+    // risen core: the +25% amplifier. (Mk IV's deadbolts will run along these bands.)
     if (T === 3) {
       const headLocal = this.rams[0].base + RAM_IDLE + 0.018; // emitter height above y0
       this.ringY0 = y0 + headLocal;
-      this.ringG = at(new THREE.Group(), 0, this.ringY0, 0, r);
-      const R = ARM_R - 0.03;
-      const core = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.8), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
-      const soft = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false });
-      const glint = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(2.4), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
-      this.ringMats.push(core, soft, glint);
-      const t1 = new THREE.TorusGeometry(R, 0.0032, 6, 96); t1.rotateX(Math.PI / 2);
-      const t2 = new THREE.TorusGeometry(R, 0.014, 8, 96); t2.rotateX(Math.PI / 2);
-      const t3 = new THREE.TorusGeometry(R, 0.0055, 6, 24, 0.7); t3.rotateX(Math.PI / 2); // a bright arc that travels round
-      this.ringG.add(new THREE.Mesh(t1, core), new THREE.Mesh(t2, soft), new THREE.Mesh(t3, glint));
-      // engaged, the core rises to meet the lowered ring
+      const add = (c: THREE.Color, o: number) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false });
+      const coreM = add(col.clone().multiplyScalar(1.8), 0.8), softM = add(col.clone(), 0.16), glintM = add(col.clone().multiplyScalar(2.4), 0.9);
+      this.bandMats.push(coreM, softM, glintM);
+      const g1 = new THREE.CylinderGeometry(0.0035, 0.009, 1, 8, 1, true); g1.translate(0, 0.5, 0); // wide at the emitter, narrow at the core
+      const g2 = new THREE.CylinderGeometry(0.009, 0.024, 1, 10, 1, true); g2.translate(0, 0.5, 0);
+      const g3 = new THREE.SphereGeometry(0.008, 10, 8);
+      for (const bd of this.bands) {
+        bd.core = new THREE.Mesh(g1, coreM); bd.soft = new THREE.Mesh(g2, softM); bd.glint = new THREE.Mesh(g3, glintM);
+        for (const m of [bd.core, bd.soft, bd.glint]) { m.renderOrder = 3; r.add(m); }
+      }
+      // engaged, the core rises to meet the lowered emitters
       this.coreRise = this.ringY0 - (RAM_IDLE - RAM_ENG) - this.coreY0;
     } else {
       // high enough that the closed iris (and its housing) sits under the core
@@ -315,12 +321,24 @@ export class Throttler extends Tower3D {
     this.fieldU.uT.value = this.drift;
     this.fieldU.uOpacity.value = 0.035 + this.alert * 0.07 + b * 0.01;
 
-    if (this.ringG) {
-      this.ringG.position.y = this.ringY0 - (RAM_IDLE - ramLen);
-      this.ringG.rotation.y += dt * (0.25 + this.alert * 0.5);
-      this.ringG.scale.setScalar(1 - this.alert * 0.04);
-      this.ringMats[0].opacity = 0.55 + this.alert * 0.35;
-      this.ringMats[1].opacity = 0.1 + this.alert * 0.12 + b * 0.03;
+    // clamp bands: short stubs held at the emitters while idle; engaged they reach in and pin the core
+    if (this.bands.length) {
+      this.bandT += dt;
+      const reach = 0.18 + 0.82 * ed;
+      const coreW = this.coreG.position, from = new THREE.Vector3(), d = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      this.root.updateMatrixWorld();
+      for (const bd of this.bands) {
+        this.root.worldToLocal(bd.anchor.getWorldPosition(from));
+        d.subVectors(coreW, from);
+        const full = Math.max(0.001, d.length() - 0.03); // stop at the core's surface
+        d.normalize();
+        for (const m of [bd.core, bd.soft]) { m.position.copy(from); m.quaternion.setFromUnitVectors(up, d); m.scale.set(1, full * reach, 1); }
+        const u = (this.bandT * 0.7 + bd.k * 0.25) % 1; // a glint runs inward along each band
+        bd.glint.position.copy(from).addScaledVector(d, full * reach * u);
+        bd.glint.scale.setScalar(Math.sin(u * Math.PI) * (0.4 + 0.6 * this.alert));
+      }
+      this.bandMats[0].opacity = 0.35 + this.alert * 0.5;
+      this.bandMats[1].opacity = 0.06 + this.alert * 0.14 + b * 0.03;
     }
     void t;
   }

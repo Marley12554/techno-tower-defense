@@ -14,10 +14,16 @@
  * antenna         -                   short mast                     mast telescopes up
  *
  * No face, no aiming head: the lens is set into the top of a fixed body and
- * targeting shows through light. Personality is nervous equipment: radar bars
- * spin steadily and fast, quick scan pings, a flickering lens; on a
- * hostile the bars snap to its bearing and sweep across it, the iris tightens,
- * the halo contracts, and the lens fires in short bursts.
+ * targeting shows through light. Personality is nervous equipment: a radar
+ * sweep turns with the bars, the lens breathes; on a hostile the bars snap to
+ * its bearing, the iris tightens and the halo contracts.
+ *
+ * It doesn't shoot, it reads (deep packet inspection): on lock a thin strand
+ * appears instantly between the lens and the packet (the query), and on each
+ * read a chunk of binary peels off the packet's shell and travels back along
+ * the strand into the lens. Damage lands at the packet the instant of the read,
+ * so nothing outruns it; the stream is what that read looks like. The lens takes
+ * the stream in as a steady glow that builds, never a per-read flash.
  */
 import * as THREE from 'three';
 import { GEN, ROLE, at, box, cyl, hexFlat, hexX, joint, prism, ring, strut } from './kit';
@@ -62,7 +68,9 @@ export class Inspector extends Tower3D {
   private sweepU: { uAngle: { value: number }; uTrail: { value: number }; uOpacity: { value: number }; uColor: { value: THREE.Color } };
   private sweepYaw = new Spring(0);
   private trace: THREE.Mesh;
-  private pulses: { m: THREE.Mesh; u: number }[] = [];
+  private chunks: { glyphs: THREE.Sprite[]; off: THREE.Vector3[]; u: number; from: THREE.Vector3; len: number }[] = [];
+  private lastTarget = new THREE.Vector3();
+  private intake = 0;
   private focus = 0;
   private breath = 0;
 
@@ -222,11 +230,22 @@ export class Inspector extends Tower3D {
     this.sweep = at(new THREE.Mesh(sg, new THREE.ShaderMaterial({ uniforms: this.sweepU, vertexShader: SWEEP_VS, fragmentShader: SWEEP_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), 0, 0.006, 0, r);
     this.sweep.scale.setScalar(this.range);
     this.sweep.renderOrder = 2;
-    // energy pulses that travel along the trace and land as hits
-    const pgeo = new THREE.SphereGeometry(0.018, 10, 8);
-    const pmat = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-    for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(pgeo, pmat); m.visible = false; r.add(m); this.pulses.push({ m, u: -1 }); }
-    const tg = new THREE.CylinderGeometry(0.0035, 0.0035, 1, 6); tg.translate(0, 0.5, 0);
+    // chunks of binary that travel back along the strand from the packet into the lens
+    const [t0, t1] = glyphTextures();
+    for (let i = 0; i < 8; i++) {
+      const glyphs: THREE.Sprite[] = [], off: THREE.Vector3[] = [];
+      for (let k = 0; k < 5; k++) {
+        const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: Math.random() < 0.5 ? t0 : t1, color: col.clone().multiplyScalar(1.8), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+        g.scale.setScalar(0.034);
+        g.visible = false;
+        g.renderOrder = 4;
+        r.add(g);
+        glyphs.push(g);
+        off.push(new THREE.Vector3((Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.03));
+      }
+      this.chunks.push({ glyphs, off, u: -1, from: new THREE.Vector3(), len: 1 });
+    }
+    const tg = new THREE.CylinderGeometry(0.0025, 0.0025, 1, 6); tg.translate(0, 0.5, 0);
     this.trace = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.trace.visible = false;
     r.add(this.trace);
@@ -302,38 +321,67 @@ export class Inspector extends Tower3D {
       this.haloMats[1].opacity = 0.08 + this.alert * 0.12 + b * 0.04;
     }
 
-    // a steady trace while locked; pulses travel down it and land as hits (nothing strobes)
+    // the strand: appears the instant it locks, holds steady while locked
     const tm = this.trace.material as THREE.MeshBasicMaterial;
-    tm.opacity += ((locked ? 0.3 : 0) - tm.opacity) * Math.min(1, dt * 6);
+    tm.opacity += ((locked ? 0.28 : 0) - tm.opacity) * Math.min(1, dt * (locked ? 30 : 8));
     this.trace.visible = tm.opacity > 0.01 && !!target;
     const a = this.lensTip.position;
-    const tl = target ? this.root.worldToLocal(target.clone()) : null;
-    if (tl) {
+    if (target) this.lastTarget.copy(this.root.worldToLocal(target.clone()));
+    const tl = this.lastTarget;
+    if (target) {
       const d = tl.clone().sub(a);
       this.trace.position.copy(a);
       this.trace.scale.set(1, d.length(), 1);
       this.trace.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
     }
+    // each read: the layer is stripped at the packet now, and a chunk of it starts back up the strand
     if (locked && target) {
       this.locks.push(target);
       if (this.cooldown <= 0) {
-        const free = this.pulses.find((q) => q.u < 0);
-        if (free) { free.u = 0; this.cooldown = [0.42, 0.33, 0.26][this.tier - 1]; }
+        const free = this.chunks.find((c) => c.u < 0);
+        this.cooldown = [0.42, 0.33, 0.26][this.tier - 1];
+        this.onFire?.({ from: this.lensTip.getWorldPosition(new THREE.Vector3()), to: target.clone(), kind: 'field', color: ROLE.dmg, tier: this.tier });
+        if (free) { free.u = 0; free.from.copy(tl); free.len = Math.max(0.3, tl.distanceTo(a)); }
       }
     }
-    for (const q of this.pulses) {
-      if (q.u < 0) continue;
-      if (!tl) { q.u = -1; q.m.visible = false; continue; }
-      q.u += dt * 3.2;
-      if (q.u >= 1) {
-        q.u = -1; q.m.visible = false;
-        this.onFire?.({ from: this.lensTip.getWorldPosition(new THREE.Vector3()), to: target!.clone(), kind: 'field', color: ROLE.dmg, tier: this.tier });
-        continue;
-      }
-      q.m.visible = true;
-      q.m.position.lerpVectors(a, tl, q.u);
+    const tmp = new THREE.Vector3();
+    for (const c of this.chunks) {
+      if (c.u < 0) continue;
+      c.u += (dt * 2.6) / c.len;
+      const from = target ? tl : c.from; // rides the strand as the packet moves
+      c.glyphs.forEach((g, k) => {
+        const u = c.u - k * (0.07 / c.len); // a short train of digits
+        g.visible = u > 0 && u < 1;
+        if (!g.visible) return;
+        g.position.lerpVectors(from, a, u).add(tmp.copy(c.off[k]).multiplyScalar(1 - u));
+        (g.material as THREE.SpriteMaterial).opacity = Math.sin(u * Math.PI) * 0.9;
+      });
+      if (c.u - 4 * (0.07 / c.len) >= 1) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); this.intake = Math.min(1, this.intake + 0.22); }
     }
+    // the lens takes the stream in: a glow that builds and settles, not a flash per read
+    this.intake = Math.max(0, this.intake - dt * 0.9);
+    this.lensMat.emissiveIntensity += this.intake * 0.8;
   }
+}
+
+let glyphTex: [THREE.Texture, THREE.Texture] | null = null;
+/** "0" and "1" glyph textures for the binary stream. */
+function glyphTextures(): [THREE.Texture, THREE.Texture] {
+  if (glyphTex) return glyphTex;
+  const make = (ch: string) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 54px ui-monospace, Menlo, Consolas, monospace';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(ch, 32, 35);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  glyphTex = [make('0'), make('1')];
+  return glyphTex;
 }
 
 /** A radar slot material that the pod drives itself (not blended by the tower's alert). */
