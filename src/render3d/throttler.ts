@@ -1,38 +1,40 @@
 /**
- * Throttler (round 11): a heavy valve that pinches the link. Calm, heavy,
- * inevitable: it never looks at anything. Four-fold symmetry (the Inspector is
- * three-fold). Designed backwards from Mk IV DEADLOCK (deadbolts that run out
- * of the pylon heads along the clamp bands and lock the core, later).
+ * Throttler (round 12): a heavy valve on the link. Calm, heavy, inevitable: it
+ * never looks at anything. Four-fold symmetry (the Inspector is three-fold).
+ * Designed backwards from Mk IV DEADLOCK (deadbolts run out of the pylon heads
+ * along the clamp beams and the stream stops dead for a moment, later).
+ *
+ * The traffic is visible: a stream of light streaks (data, not matter) rises
+ * from the glowing throat and out through the iris. Idle, the iris rests partly
+ * open and the stream flows wide and continuous. Throttling, the iris closes
+ * smoothly, squeezing the stream into a thin jet, and the flow breaks into slow,
+ * evenly spaced packets: rate limiting you can see. The stream is the eye.
  *
  * Growth, part by part (nothing that appears is ever removed):
- * - aperture: a real iris (pivoting blades under a housing). 9 long curved blades > 12
- *   > + a second, counter-rotating choke stage above the first (two-stage valve).
+ * - aperture: a real iris (pivoting blades under a housing). 9 long curved
+ *   blades > 12 > + a second, counter-rotating choke stage above the first
+ *   (two-stage valve: the stream is squeezed twice and the jet is thinner).
  * - actuator ring: the housing turns to drive the blades. Mk I a plain ring with
  *   index marks > Mk II a toothed ring driven by four pinions.
  * - bolts > drive units > pylons: 4 bolt heads > 4 drive units on a base ring
- *   (jaw gripping the drum, motor housing, pinion meshing with the ring) > the
- *   uprights continue into pylons that carry the upper choke stage and, on
- *   hydraulic rams, emitters whose energy bands converge on the core (the
- *   +25% amplifier).
- * - core: rests sunk in the throat, seen through the iris, which rests partly
- *   closed so its blades read > rises on a spindle when a hostile is near, the
- *   iris closing round it as it comes up and then onto the rod > Mk III rests in
- *   the lit chamber between the two stages (the lower iris closed on the rod) and
- *   rises through the upper iris; the rams lower the emitter heads and once the
- *   core is up their beams ignite and pin it (steady light flowing inward).
+ *   (jaw gripping the drum, gearbox, finned motor can over a pinion meshing with
+ *   the ring) > the uprights continue into pylons that carry the upper choke
+ *   stage and, on hydraulic rams, lens emitters: throttling, the rams lower the
+ *   heads and four steady beams ignite and pinch the jet into a waist (the
+ *   converging clamp, the +25% amplifier).
  * - footing: plinth > + base ring with inlaid light > + braced foundation with
  *   corner pads and lit side strips; the drum vents light up.
  */
 import * as THREE from 'three';
 import { GEN, MAT, ROLE, annulus, at, barrel, box, cyl, joint, ring, strut, wall } from './kit';
 import { Aperture } from './aperture';
+import { DataStream } from './datastream';
 import { Tower3D } from './core';
 
 const D = Math.PI / 180;
 const DRUM_R = 0.17, DRUM_H = 0.12, PLINTH_R = 0.22, PLINTH_H = 0.04, BASE_H = 0.03, FOUND_H = 0.025, ARM_R = 0.255;
 const THROAT_R = 0.15, THROAT_D = 0.06;
 const BEZ_R = DRUM_R + 0.004, BEZ_H = 0.02, BEZ_IN = 0.11;
-const CORE_R = 0.034;
 /** Upper choke stage (Mk III). */
 const UP_R = 0.145, UP_H = 0.026, UP_IN = 0.09, UP_GAP = 0.09;
 const PYL_H = 0.11, RAM_IDLE = 0.05, RAM_ENG = 0.008;
@@ -71,10 +73,12 @@ export class Throttler extends Tower3D {
   private pinions: THREE.Object3D[] = [];
   private rams: { ram: THREE.Object3D; head: THREE.Object3D; base: number }[] = [];
   private coreMat: THREE.MeshStandardMaterial;
-  private coreG = new THREE.Group();
-  private coreY0: number;
-  private coreRise: number;
-  private spindles: THREE.Object3D[] = [];
+  private source: DataStream;
+  private chamber: DataStream | null = null;
+  private plume: DataStream;
+  private plumeY = 0;
+  private meter = 0;
+  private throttled: [number, number] = [0.03, 0.02];
   private field: THREE.Mesh;
   private fieldU = { uT: { value: 0 }, uOpacity: { value: 0.035 }, uColor: { value: ROLE.sup.clone() } };
   private bands: { core: THREE.Mesh; soft: THREE.Mesh; anchor: THREE.Object3D }[] = [];
@@ -82,11 +86,7 @@ export class Throttler extends Tower3D {
   private ignite = 0;
   private holeL = 0;
   private holeU = 0;
-  private planeL = 0;
-  private planeU = 0;
   private padMat!: THREE.MeshStandardMaterial;
-  private ringY0 = 0;
-  private rise = 0;
   private drop = 0;
   private breath = Math.random() * 6;
   private drift = 0;
@@ -94,7 +94,7 @@ export class Throttler extends Tower3D {
   constructor(readonly tier: 1 | 2 | 3) {
     super();
     const col = ROLE.sup, T = tier, r = this.root;
-    this.coreMat = this.addGlow(col, 0.6, 2.0);
+    this.coreMat = this.addGlow(col, 0.45, 1.6);
     const trimMat = this.addGlow(col, 0.35, 1.8);
     const padMat = (this.padMat = this.addGlow(col, 0.5, 2.6));
     const ventMat = T === 3 ? this.addGlow(col, 0.3, 1.4) : MAT.well;
@@ -142,12 +142,11 @@ export class Throttler extends Tower3D {
     const top = y;
     at(annulus(THROAT_R, DRUM_R, GEN.armor), 0, top, 0, r);
     at(wall(THROAT_R, THROAT_D, GEN.gunmetalDark, true), 0, top - THROAT_D, 0, r);
-    at(annulus(0, THROAT_R, MAT.well), 0, top - THROAT_D, 0, r);
+    at(annulus(0, THROAT_R, this.coreMat), 0, top - THROAT_D, 0, r); // the throat glows: where the traffic comes from
 
     /* ------------------------------------------------------- lower iris */
     this.lower = new Aperture({ n: T === 1 ? 9 : 12, span: T === 1 ? 150 : 130, open: 0.124, closed: 0.016, ro: 0.168, mat: bladeMat });
     at(this.lower.group, 0, top + 0.002, 0, r);
-    this.planeL = top + 0.007;
 
     /* ------------------------------------- actuator ring (turns the blades) */
     at(this.bezel, 0, top, 0, r);
@@ -169,16 +168,19 @@ export class Throttler extends Tower3D {
       }
     }
 
-    /* -------------------------------------------------- core on a spindle */
-    // the core rests sunk in the throat (Mk III: in the lit chamber between the two stages)
-    this.coreY0 = T === 3 ? top + BEZ_H + (UP_GAP - BEZ_H) / 2 : top - CORE_R - 0.003;
-    at(this.coreG, 0, this.coreY0, 0, r);
-    at(new THREE.Mesh(new THREE.SphereGeometry(CORE_R, 24, 16), this.coreMat), 0, 0, 0, this.coreG);
-    joint(at(ring(CORE_R, 0.005, GEN.trim), 0, 0, 0, this.coreG));
-    for (let i = 0; i < T; i++) { // telescoping spindle, one segment per tier
-      const s = joint(at(cyl(0.011 - i * 0.0018, 0.11, i % 2 ? GEN.trim : GEN.gunmetal, 12), 0, -0.11, 0, this.coreG));
-      this.spindles.push(s);
-    }
+    /* ------------------------------------------------------- the data stream */
+    // rising out of the depths of the throat (only seen through the iris) ...
+    this.source = new DataStream(col, THROAT_D + 0.004, 1);
+    this.source.u.uRadius.value = THROAT_R - 0.012;
+    this.source.u.uOpacity.value = 0.55;
+    this.source.u.uFadeIn.value = 0.2;
+    at(this.source.mesh, 0, top - THROAT_D, 0, r);
+    // ... and out through the iris (at Mk III, out through the upper stage)
+    this.plumeY = T === 3 ? top + UP_GAP + 0.01 : top + 0.004;
+    this.plume = new DataStream(col, [0.22, 0.26, 0.3][T - 1], 0.75);
+    at(this.plume.mesh, 0, this.plumeY, 0, r);
+    // how far each iris closes while throttling: a stronger slow is a thinner jet
+    this.throttled = [[0.046, 0], [0.04, 0], [0.06, 0.034]][T - 1] as [number, number];
 
     /* ------------------------------------------- drive units and pylons */
     const uTop = top + 0.036; // top of the drive upright (world)
@@ -254,15 +256,16 @@ export class Throttler extends Tower3D {
       joint(at(ring(UP_R + 0.001, 0.003, trimMat, 64), 0, UP_H * 0.45, 0, u)); // inlaid light
       this.upper = new Aperture({ n: 12, span: 130, open: 0.102, closed: 0.016, ro: 0.138, rise: 0.0075, mat: bladeMat, dir: -1 });
       at(this.upper.group, 0, 0.008, 0, u);
-      this.planeU = upY + 0.012;
+      // between the stages the stream crosses the lit chamber
+      this.chamber = new DataStream(col, UP_GAP - 0.004, 1);
+      this.chamber.u.uFadeIn.value = 0.15;
+      at(this.chamber.mesh, 0, top + 0.004, 0, r);
     }
 
     /* ------------------------------------------- converging clamp (Mk III) */
-    // the pylon heads' emitters each project a tapering band of energy that reaches in and pins the
-    // risen core: the +25% amplifier. (Mk IV's deadbolts will run along these bands.)
+    // the pylon heads' lens emitters each project a steady beam that pinches the jet into a waist:
+    // the +25% amplifier. (Mk IV's deadbolts will run along these beams.)
     if (T === 3) {
-      const headLocal = this.rams[0].base + RAM_IDLE + 0.018; // emitter height above y0
-      this.ringY0 = y0 + headLocal;
       const mk = (u: typeof this.beamU.core) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: BEAM_VS, fragmentShader: BEAM_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
       const g1 = new THREE.CylinderGeometry(0.0028, 0.0028, 1, 8, 1, true); g1.translate(0, 0.5, 0);
       const g2 = new THREE.CylinderGeometry(0.009, 0.009, 1, 10, 1, true); g2.translate(0, 0.5, 0);
@@ -271,12 +274,6 @@ export class Throttler extends Tower3D {
         bd.core = new THREE.Mesh(g1, m1); bd.soft = new THREE.Mesh(g2, m2);
         for (const m of [bd.core, bd.soft]) { m.renderOrder = 3; m.visible = false; r.add(m); }
       }
-      // engaged, the core rises to meet the lowered emitters
-      this.coreRise = this.ringY0 - (RAM_IDLE - RAM_ENG) - this.coreY0;
-      this.holeL = this.lower.closedR; // below the resting core, the lower iris stays closed on the rod
-    } else {
-      // high enough that the closed iris (and its housing) sits under the core
-      this.coreRise = [0.096, 0.116][T - 1];
     }
 
     /* ------------------------------------------------------ ground field */
@@ -284,7 +281,7 @@ export class Throttler extends Tower3D {
     this.field = at(new THREE.Mesh(fg, new THREE.ShaderMaterial({ uniforms: this.fieldU, vertexShader: FIELD_VS, fragmentShader: FIELD_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), 0, 0.005, 0, r);
     this.field.scale.setScalar(this.range);
     this.field.renderOrder = 2;
-    if (T < 3) this.holeL = this.restHole(this.lower);
+    this.holeL = this.restHole(this.lower);
     if (this.upper) this.holeU = this.restHole(this.upper);
   }
 
@@ -321,35 +318,36 @@ export class Throttler extends Tower3D {
     this.breath += dt * Math.PI * 2 * 0.14;
     const b = 0.5 + 0.5 * Math.sin(this.breath);
 
-    // Irises close round the core as it comes up: while the core is below an iris the opening stays
-    // core-sized, as it passes through the opening follows its cross-section, and once it is past the
-    // iris closes onto the rod. Disengaging, the iris the core must pass reopens before the core sinks.
-    const R = CORE_R + 0.004;
-    const coreY = this.coreG.position.y;
-    const need = (plane: number) => { const dy = coreY - plane; return dy < 0 ? R : dy < R ? Math.sqrt(R * R - dy * dy) : 0; };
-    const k = Math.min(1, dt * 2.2);
+    // Throttling, the irises close smoothly and squeeze the stream; idle they rest partly open and breathe
+    const k = Math.min(1, dt * 1.6);
     const breathe = 0.004 * (b - 0.5);
-    const lowerIdle = this.tier === 3 ? this.lower.closedR : this.restHole(this.lower) + breathe;
-    this.holeL += ((near ? this.lower.closedR : lowerIdle) - this.holeL) * k;
-    this.holeL = Math.max(this.holeL, need(this.planeL));
+    this.holeL += ((near ? this.throttled[0] : this.restHole(this.lower) + breathe) - this.holeL) * k;
     this.lower.setHole(this.holeL);
     if (this.upper) {
-      this.holeU += ((near ? this.upper.closedR : this.restHole(this.upper) + breathe) - this.holeU) * k;
-      this.holeU = Math.max(this.holeU, need(this.planeU));
+      this.holeU += ((near ? this.throttled[1] : this.restHole(this.upper) + breathe) - this.holeU) * k;
       this.upper.setHole(this.holeU);
     }
     const cL = (this.lower.openR - this.holeL) / (this.lower.openR - this.lower.closedR);
     this.bezel.rotation.y = cL * TURN;
     for (const p of this.pinions) p.rotation.y = -cL * TURN * ((BEZ_R + 0.003) / 0.013);
-    const gate = this.upper ? this.holeU : this.holeL; // the iris the core has to pass on the way down
-    this.rise += ((near || gate < R + 0.01 ? 1 : 0) - this.rise) * Math.min(1, dt * 1.3);
 
-    const e = this.rise * this.rise * (3 - 2 * this.rise);
-    this.coreG.position.y = this.coreY0 + this.coreRise * e;
-    this.spindles.forEach((s, i) => { s.position.y = -0.11 - (this.coreRise * e * i) / this.spindles.length; });
-    this.coreMat.emissiveIntensity += b * 0.5 * (1 - this.alert);
+    // the stream: wide and continuous when idle; throttled, a thin jet metered out in slow packets
+    this.meter += ((near ? 1 : 0) - this.meter) * Math.min(1, dt * 1.5);
+    const speed = 0.5 + ([0.26, 0.22, 0.18][this.tier - 1] - 0.5) * this.meter;
+    const out = this.upper ? this.holeU : this.holeL;
+    this.source.advance(dt, 0.5);
+    this.plume.advance(dt, speed);
+    this.plume.u.uRadius.value = out * 0.9;
+    this.plume.u.uMeter.value = this.meter;
+    this.plume.u.uOpacity.value = (1 + this.meter * 0.8) * (0.92 + 0.08 * b); // squeezed, it runs brighter
+    if (this.chamber) {
+      this.chamber.advance(dt, 0.5 + (0.32 - 0.5) * this.meter);
+      this.chamber.u.uRadius.value = this.holeL * 0.9;
+      this.chamber.u.uMeter.value = this.meter * 0.5;
+    }
+    this.coreMat.emissiveIntensity += b * 0.3 * (1 - this.alert);
 
-    // Mk III: the rams lower the emitter heads to the risen core
+    // Mk III: the rams lower the emitter heads while throttling
     this.drop += ((near ? 1 : 0) - this.drop) * Math.min(1, dt * 1.1);
     const ed = this.drop * this.drop * (3 - 2 * this.drop);
     const ramLen = RAM_IDLE + (RAM_ENG - RAM_IDLE) * ed;
@@ -360,18 +358,19 @@ export class Throttler extends Tower3D {
     this.fieldU.uT.value = this.drift;
     this.fieldU.uOpacity.value = 0.035 + this.alert * 0.07 + b * 0.01;
 
-    // clamp beams: off while idle; once the core is up and the heads are down they ignite, running
-    // from each emitter to the core in a fraction of a second, and hold steady while it throttles
+    // clamp beams: off while idle; once the heads are down they ignite, running from each emitter to
+    // the jet in a fraction of a second, and pinch it into a waist while it throttles
     if (this.bands.length) {
-      const set = near && this.rise > 0.97 && this.drop > 0.95;
+      const set = near && this.drop > 0.95 && this.meter > 0.8;
       this.ignite = Math.max(0, Math.min(1, this.ignite + (set ? dt / 0.2 : -dt / 0.25)));
-      const coreW = this.coreG.position, from = new THREE.Vector3(), d = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      const from = new THREE.Vector3(), d = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), aim = new THREE.Vector3();
       this.root.updateMatrixWorld();
-      let len = 0;
+      let len = 0, pinchY = 0;
       for (const bd of this.bands) {
         this.root.worldToLocal(bd.anchor.getWorldPosition(from));
-        d.subVectors(coreW, from);
-        len = Math.max(0.001, d.length() - CORE_R * 0.8);
+        pinchY = from.y;
+        d.subVectors(aim.set(0, from.y, 0), from);
+        len = Math.max(0.001, d.length() - this.plume.u.uRadius.value * 0.5);
         d.normalize();
         for (const m of [bd.core, bd.soft]) { m.visible = this.ignite > 0.001; m.position.copy(from); m.quaternion.setFromUnitVectors(up, d); m.scale.set(1, len * this.ignite, 1); }
       }
@@ -379,6 +378,8 @@ export class Throttler extends Tower3D {
       this.beamU.core.uOpacity.value = 0.9 * Math.min(1, this.ignite * 1.5);
       this.beamU.soft.uOpacity.value = (0.16 + b * 0.03) * Math.min(1, this.ignite * 1.5);
       this.padMat.emissiveIntensity += this.ignite * 0.8;
+      this.plume.u.uPinch.value = (pinchY - this.plumeY) / this.plume.u.uHeight.value;
+      this.plume.u.uWaist.value = 0.55 * this.ignite;
     }
     void t;
   }
