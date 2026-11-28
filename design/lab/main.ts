@@ -26,10 +26,10 @@ import { showCompromised } from './compromised';
 
 type Lineage = 'inspector' | 'throttler' | 'sandbox';
 const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean; stages: [Stage, string, string][] }> = {
-  inspector: { label: 'INSPECTOR', color: '#46c8ff', redone: true, stages: [['mk1', 'MK I', 'PROBE'], ['mk2', 'MK II', 'SENTINEL'], ['mk3', 'MK III', 'ARRAY']] },
-  throttler: { label: 'THROTTLER', color: '#a58bff', redone: true, stages: [['mk1', 'MK I', 'GATE'], ['mk2', 'MK II', 'CLAMP'], ['mk3', 'MK III', 'CHOKEPOINT']] },
+  inspector: { label: 'INSPECTOR', color: '#46c8ff', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['mk3', 'MK III', '']] },
+  throttler: { label: 'THROTTLER', color: '#a58bff', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['mk3', 'MK III', '']] },
   // branch tier IIs are apex tiers, built later with the Inspector and Throttler Mk IVs
-  sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'MK I', 'CELL'], ['mk2', 'MK II', 'VAULT'], ['cluster1', 'CLUSTER I', 'SATELLITES'], ['remote1', 'REMOTE I', 'RELAY']] },
+  sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['cluster1', 'CLUSTER I', ''], ['remote1', 'REMOTE I', '']] },
 };
 /* Older rounds stay viewable for comparison, behind the ⋯ menu. */
 type Version = 'current' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';

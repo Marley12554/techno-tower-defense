@@ -14,15 +14,17 @@
  *   uprights continue into pylons that carry the upper choke stage and, on
  *   hydraulic rams, emitters whose energy bands converge on the core (the
  *   +25% amplifier).
- * - core: sunk in the throat when idle (visible through the open iris) > rises
- *   on a spindle when a hostile is near and the iris closes smoothly behind it > rises
- *   through both stages, and the rams lower the emitters until their bands
- *   reach in and pin it.
+ * - core: rests sunk in the throat, seen through the iris, which rests partly
+ *   closed so its blades read > rises on a spindle when a hostile is near, the
+ *   iris closing round it as it comes up and then onto the rod > Mk III rests in
+ *   the lit chamber between the two stages (the lower iris closed on the rod) and
+ *   rises through the upper iris; the rams lower the emitter heads and once the
+ *   core is up their beams ignite and pin it (steady light flowing inward).
  * - footing: plinth > + base ring with inlaid light > + braced foundation with
  *   corner pads and lit side strips; the drum vents light up.
  */
 import * as THREE from 'three';
-import { GEN, MAT, ROLE, annulus, at, box, cyl, joint, ring, strut, wall } from './kit';
+import { GEN, MAT, ROLE, annulus, at, barrel, box, cyl, joint, ring, strut, wall } from './kit';
 import { Aperture } from './aperture';
 import { Tower3D } from './core';
 
@@ -35,6 +37,18 @@ const CORE_R = 0.034;
 const UP_R = 0.145, UP_H = 0.026, UP_IN = 0.09, UP_GAP = 0.09;
 const PYL_H = 0.11, RAM_IDLE = 0.05, RAM_ENG = 0.008;
 const TURN = 0.6; // actuator ring travel, radians, open > closed
+/** Irises rest partly closed so the blades read as an iris, not a plain hole. */
+const REST = 0.4;
+
+const BEAM_VS = `varying float vY; void main() { vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+/** Steady beam with light flowing slowly inward along it (calm, not electric). */
+const BEAM_FS = `
+uniform float uT; uniform float uLen; uniform float uOpacity; uniform vec3 uColor; varying float vY;
+void main() {
+  float f = fract(vY * uLen * 12.0 - uT * 1.1);
+  float flow = smoothstep(0.55, 1.0, f) * smoothstep(1.0, 0.92, f);
+  gl_FragColor = vec4(uColor * uOpacity * (0.7 + 0.6 * flow), 1.0);
+}`;
 
 const FIELD_VS = `varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 /** Thin bands drifting inward toward the tower: traffic being compressed. */
@@ -63,11 +77,15 @@ export class Throttler extends Tower3D {
   private spindles: THREE.Object3D[] = [];
   private field: THREE.Mesh;
   private fieldU = { uT: { value: 0 }, uOpacity: { value: 0.035 }, uColor: { value: ROLE.sup.clone() } };
-  private bands: { core: THREE.Mesh; soft: THREE.Mesh; glint: THREE.Mesh; anchor: THREE.Object3D; k: number }[] = [];
-  private bandMats: THREE.MeshBasicMaterial[] = [];
+  private bands: { core: THREE.Mesh; soft: THREE.Mesh; anchor: THREE.Object3D }[] = [];
+  private beamU = { core: { uT: { value: 0 }, uLen: { value: 0.2 }, uOpacity: { value: 0 }, uColor: { value: ROLE.sup.clone().multiplyScalar(1.9) } }, soft: { uT: { value: 0 }, uLen: { value: 0.2 }, uOpacity: { value: 0 }, uColor: { value: ROLE.sup.clone() } } };
+  private ignite = 0;
+  private holeL = 0;
+  private holeU = 0;
+  private planeL = 0;
+  private planeU = 0;
+  private padMat!: THREE.MeshStandardMaterial;
   private ringY0 = 0;
-  private bandT = 0;
-  private close = 0;
   private rise = 0;
   private drop = 0;
   private breath = Math.random() * 6;
@@ -76,11 +94,11 @@ export class Throttler extends Tower3D {
   constructor(readonly tier: 1 | 2 | 3) {
     super();
     const col = ROLE.sup, T = tier, r = this.root;
-    this.coreMat = this.addGlow(col, 0.6, 3.0);
+    this.coreMat = this.addGlow(col, 0.6, 2.0);
     const trimMat = this.addGlow(col, 0.35, 1.8);
-    const padMat = this.addGlow(col, 0.5, 2.6);
+    const padMat = (this.padMat = this.addGlow(col, 0.5, 2.6));
     const ventMat = T === 3 ? this.addGlow(col, 0.3, 1.4) : MAT.well;
-    const bladeMat = new THREE.MeshStandardMaterial({ color: '#5d5a72', metalness: 0.8, roughness: 0.26 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: '#8a86a3', metalness: 0.45, roughness: 0.38 });
     this.base(col, [0.45, 0.6, 0.75][T - 1], [0.26, 0.34, 0.42][T - 1]);
     this.range = [1.7, 2.0, 2.3][T - 1];
 
@@ -129,6 +147,7 @@ export class Throttler extends Tower3D {
     /* ------------------------------------------------------- lower iris */
     this.lower = new Aperture({ n: T === 1 ? 9 : 12, span: T === 1 ? 150 : 130, open: 0.124, closed: 0.016, ro: 0.168, mat: bladeMat });
     at(this.lower.group, 0, top + 0.002, 0, r);
+    this.planeL = top + 0.007;
 
     /* ------------------------------------- actuator ring (turns the blades) */
     at(this.bezel, 0, top, 0, r);
@@ -151,7 +170,8 @@ export class Throttler extends Tower3D {
     }
 
     /* -------------------------------------------------- core on a spindle */
-    this.coreY0 = top - CORE_R - 0.003;
+    // the core rests sunk in the throat (Mk III: in the lit chamber between the two stages)
+    this.coreY0 = T === 3 ? top + BEZ_H + (UP_GAP - BEZ_H) / 2 : top - CORE_R - 0.003;
     at(this.coreG, 0, this.coreY0, 0, r);
     at(new THREE.Mesh(new THREE.SphereGeometry(CORE_R, 24, 16), this.coreMat), 0, 0, 0, this.coreG);
     joint(at(ring(CORE_R, 0.005, GEN.trim), 0, 0, 0, this.coreG));
@@ -207,8 +227,12 @@ export class Throttler extends Tower3D {
           const head = at(new THREE.Group(), 0, pTop, 0, g);
           joint(at(box(0.054, 0.036, 0.054, GEN.armor, 0.007), 0, 0, 0, head));
           joint(at(box(0.058, 0.006, 0.058, GEN.trim, 0.002), 0, 0.033, 0, head));
-          joint(at(box(0.032, 0.02, 0.006, padMat, 0.002), 0, 0.008, -0.027, head)); // emitter pad, faces the core
-          this.bands.push({ core: null!, soft: null!, glint: null!, anchor: at(new THREE.Object3D(), 0, 0.018, -0.031, head), k });
+          // beam emitter facing the core: a short barrel with a lit lens
+          const em = at(new THREE.Group(), 0, 0.018, -0.027, head);
+          em.rotation.y = Math.PI; // barrels run along +Z; this one faces the core
+          joint(at(barrel(0.012, 0.011, GEN.trim), 0, 0, 0, em));
+          joint(at(barrel(0.0085, 0.002, padMat), 0, 0, 0.011, em));
+          this.bands.push({ core: null!, soft: null!, anchor: at(new THREE.Object3D(), 0, 0.018, -0.041, head) });
           this.rams.push({ ram, head, base: pTop });
           // arm carrying the upper choke stage
           const az0 = -0.021, az1 = -(ARM_R - UP_R) - 0.004;
@@ -230,6 +254,7 @@ export class Throttler extends Tower3D {
       joint(at(ring(UP_R + 0.001, 0.003, trimMat, 64), 0, UP_H * 0.45, 0, u)); // inlaid light
       this.upper = new Aperture({ n: 12, span: 130, open: 0.102, closed: 0.016, ro: 0.138, rise: 0.0075, mat: bladeMat, dir: -1 });
       at(this.upper.group, 0, 0.008, 0, u);
+      this.planeU = upY + 0.012;
     }
 
     /* ------------------------------------------- converging clamp (Mk III) */
@@ -238,18 +263,17 @@ export class Throttler extends Tower3D {
     if (T === 3) {
       const headLocal = this.rams[0].base + RAM_IDLE + 0.018; // emitter height above y0
       this.ringY0 = y0 + headLocal;
-      const add = (c: THREE.Color, o: number) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false });
-      const coreM = add(col.clone().multiplyScalar(1.8), 0.8), softM = add(col.clone(), 0.16), glintM = add(col.clone().multiplyScalar(2.4), 0.9);
-      this.bandMats.push(coreM, softM, glintM);
-      const g1 = new THREE.CylinderGeometry(0.0035, 0.009, 1, 8, 1, true); g1.translate(0, 0.5, 0); // wide at the emitter, narrow at the core
-      const g2 = new THREE.CylinderGeometry(0.009, 0.024, 1, 10, 1, true); g2.translate(0, 0.5, 0);
-      const g3 = new THREE.SphereGeometry(0.008, 10, 8);
+      const mk = (u: typeof this.beamU.core) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: BEAM_VS, fragmentShader: BEAM_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+      const g1 = new THREE.CylinderGeometry(0.0028, 0.0028, 1, 8, 1, true); g1.translate(0, 0.5, 0);
+      const g2 = new THREE.CylinderGeometry(0.009, 0.009, 1, 10, 1, true); g2.translate(0, 0.5, 0);
+      const m1 = mk(this.beamU.core), m2 = mk(this.beamU.soft);
       for (const bd of this.bands) {
-        bd.core = new THREE.Mesh(g1, coreM); bd.soft = new THREE.Mesh(g2, softM); bd.glint = new THREE.Mesh(g3, glintM);
-        for (const m of [bd.core, bd.soft, bd.glint]) { m.renderOrder = 3; r.add(m); }
+        bd.core = new THREE.Mesh(g1, m1); bd.soft = new THREE.Mesh(g2, m2);
+        for (const m of [bd.core, bd.soft]) { m.renderOrder = 3; m.visible = false; r.add(m); }
       }
       // engaged, the core rises to meet the lowered emitters
       this.coreRise = this.ringY0 - (RAM_IDLE - RAM_ENG) - this.coreY0;
+      this.holeL = this.lower.closedR; // below the resting core, the lower iris stays closed on the rod
     } else {
       // high enough that the closed iris (and its housing) sits under the core
       this.coreRise = [0.096, 0.116][T - 1];
@@ -260,7 +284,11 @@ export class Throttler extends Tower3D {
     this.field = at(new THREE.Mesh(fg, new THREE.ShaderMaterial({ uniforms: this.fieldU, vertexShader: FIELD_VS, fragmentShader: FIELD_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), 0, 0.005, 0, r);
     this.field.scale.setScalar(this.range);
     this.field.renderOrder = 2;
+    if (T < 3) this.holeL = this.restHole(this.lower);
+    if (this.upper) this.holeU = this.restHole(this.upper);
   }
+
+  private restHole(a: Aperture): number { return a.openR - (a.openR - a.closedR) * REST; }
 
   /** Mk III: a rounded-square foundation, corner pads braced up to the drive units, lit side strips. */
   private foundation(lit: THREE.Material): void {
@@ -293,25 +321,36 @@ export class Throttler extends Tower3D {
     this.breath += dt * Math.PI * 2 * 0.14;
     const b = 0.5 + 0.5 * Math.sin(this.breath);
 
-    // the core rises first; once it is clear the iris closes smoothly behind it, and it must be
-    // open again before the core sinks back into the throat
-    this.rise += ((near || this.close > 0.02 ? 1 : 0) - this.rise) * Math.min(1, dt * 1.1);
-    const shut = near && this.rise > 0.9;
-    this.close = Math.max(0, Math.min(1, this.close + (shut ? dt / 1.6 : -dt / 1.2)));
-    const sm = this.close * this.close * (3 - 2 * this.close);
-    const c = Math.min(1, sm + 0.04 * b * (1 - sm)); // idle: the blades breathe at the edge of the opening
-    this.lower.set(c);
-    this.upper?.set(c);
-    this.bezel.rotation.y = c * TURN;
-    for (const p of this.pinions) p.rotation.y = -c * TURN * ((BEZ_R + 0.003) / 0.013);
+    // Irises close round the core as it comes up: while the core is below an iris the opening stays
+    // core-sized, as it passes through the opening follows its cross-section, and once it is past the
+    // iris closes onto the rod. Disengaging, the iris the core must pass reopens before the core sinks.
+    const R = CORE_R + 0.004;
+    const coreY = this.coreG.position.y;
+    const need = (plane: number) => { const dy = coreY - plane; return dy < 0 ? R : dy < R ? Math.sqrt(R * R - dy * dy) : 0; };
+    const k = Math.min(1, dt * 2.2);
+    const breathe = 0.004 * (b - 0.5);
+    const lowerIdle = this.tier === 3 ? this.lower.closedR : this.restHole(this.lower) + breathe;
+    this.holeL += ((near ? this.lower.closedR : lowerIdle) - this.holeL) * k;
+    this.holeL = Math.max(this.holeL, need(this.planeL));
+    this.lower.setHole(this.holeL);
+    if (this.upper) {
+      this.holeU += ((near ? this.upper.closedR : this.restHole(this.upper) + breathe) - this.holeU) * k;
+      this.holeU = Math.max(this.holeU, need(this.planeU));
+      this.upper.setHole(this.holeU);
+    }
+    const cL = (this.lower.openR - this.holeL) / (this.lower.openR - this.lower.closedR);
+    this.bezel.rotation.y = cL * TURN;
+    for (const p of this.pinions) p.rotation.y = -cL * TURN * ((BEZ_R + 0.003) / 0.013);
+    const gate = this.upper ? this.holeU : this.holeL; // the iris the core has to pass on the way down
+    this.rise += ((near || gate < R + 0.01 ? 1 : 0) - this.rise) * Math.min(1, dt * 1.3);
 
     const e = this.rise * this.rise * (3 - 2 * this.rise);
     this.coreG.position.y = this.coreY0 + this.coreRise * e;
     this.spindles.forEach((s, i) => { s.position.y = -0.11 - (this.coreRise * e * i) / this.spindles.length; });
     this.coreMat.emissiveIntensity += b * 0.5 * (1 - this.alert);
 
-    // Mk III: the rams lower the heads and the ring onto the risen core
-    this.drop += ((near ? 1 : 0) - this.drop) * Math.min(1, dt * 0.9);
+    // Mk III: the rams lower the emitter heads to the risen core
+    this.drop += ((near ? 1 : 0) - this.drop) * Math.min(1, dt * 1.1);
     const ed = this.drop * this.drop * (3 - 2 * this.drop);
     const ramLen = RAM_IDLE + (RAM_ENG - RAM_IDLE) * ed;
     for (const { ram, head, base } of this.rams) { ram.scale.y = ramLen; head.position.y = base + ramLen; }
@@ -321,24 +360,25 @@ export class Throttler extends Tower3D {
     this.fieldU.uT.value = this.drift;
     this.fieldU.uOpacity.value = 0.035 + this.alert * 0.07 + b * 0.01;
 
-    // clamp bands: short stubs held at the emitters while idle; engaged they reach in and pin the core
+    // clamp beams: off while idle; once the core is up and the heads are down they ignite, running
+    // from each emitter to the core in a fraction of a second, and hold steady while it throttles
     if (this.bands.length) {
-      this.bandT += dt;
-      const reach = 0.18 + 0.82 * ed;
+      const set = near && this.rise > 0.97 && this.drop > 0.95;
+      this.ignite = Math.max(0, Math.min(1, this.ignite + (set ? dt / 0.2 : -dt / 0.25)));
       const coreW = this.coreG.position, from = new THREE.Vector3(), d = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
       this.root.updateMatrixWorld();
+      let len = 0;
       for (const bd of this.bands) {
         this.root.worldToLocal(bd.anchor.getWorldPosition(from));
         d.subVectors(coreW, from);
-        const full = Math.max(0.001, d.length() - 0.03); // stop at the core's surface
+        len = Math.max(0.001, d.length() - CORE_R * 0.8);
         d.normalize();
-        for (const m of [bd.core, bd.soft]) { m.position.copy(from); m.quaternion.setFromUnitVectors(up, d); m.scale.set(1, full * reach, 1); }
-        const u = (this.bandT * 0.7 + bd.k * 0.25) % 1; // a glint runs inward along each band
-        bd.glint.position.copy(from).addScaledVector(d, full * reach * u);
-        bd.glint.scale.setScalar(Math.sin(u * Math.PI) * (0.4 + 0.6 * this.alert));
+        for (const m of [bd.core, bd.soft]) { m.visible = this.ignite > 0.001; m.position.copy(from); m.quaternion.setFromUnitVectors(up, d); m.scale.set(1, len * this.ignite, 1); }
       }
-      this.bandMats[0].opacity = 0.35 + this.alert * 0.5;
-      this.bandMats[1].opacity = 0.06 + this.alert * 0.14 + b * 0.03;
+      for (const u of [this.beamU.core, this.beamU.soft]) { u.uT.value += dt; u.uLen.value = len * this.ignite; }
+      this.beamU.core.uOpacity.value = 0.9 * Math.min(1, this.ignite * 1.5);
+      this.beamU.soft.uOpacity.value = (0.16 + b * 0.03) * Math.min(1, this.ignite * 1.5);
+      this.padMat.emissiveIntensity += this.ignite * 0.8;
     }
     void t;
   }

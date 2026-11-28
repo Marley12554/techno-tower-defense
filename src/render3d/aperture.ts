@@ -106,6 +106,11 @@ export class Aperture {
     this.set(0);
   }
 
+  get openR(): number { return this.o.open; }
+  get closedR(): number { return this.o.closed; }
+  /** Sets the opening by its radius (clamped to the iris's range). */
+  setHole(r: number): void { this.set((this.o.open - r) / (this.o.open - this.o.closed)); }
+
   /** 0 = fully open, 1 = closed down to a pinhole. Linear in the hole's radius. */
   set(c: number): void {
     const want = this.o.open + (this.o.closed - this.o.open) * Math.max(0, Math.min(1, c));
