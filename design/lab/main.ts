@@ -17,6 +17,7 @@ import { ThrottlerR11 } from '../../src/render3d/legacy/r11-throttler';
 import { SandboxR10 } from '../../src/render3d/legacy/r10-sandbox';
 import { SandboxR11 } from '../../src/render3d/legacy/r11-sandbox';
 import { SandboxR12 } from '../../src/render3d/legacy/r12-sandbox';
+import { SandboxR13 } from '../../src/render3d/legacy/r13-sandbox';
 import { buildTower as buildR6 } from '../../src/render3d/legacy/r6';
 import { InspectorCamera } from '../../src/render3d/legacy/r8-camera';
 import { InspectorRobot } from '../../src/render3d/legacy/r8-robot';
@@ -35,11 +36,11 @@ const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean;
   sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['cluster1', 'CLUSTER I', ''], ['remote1', 'REMOTE I', '']] },
 };
 /* Older rounds stay viewable for comparison, behind the ⋯ menu. */
-type Version = 'current' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
+type Version = 'current' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
 const VERSIONS: Record<Lineage, { id: Version | '2d'; label: string }[]> = {
   inspector: [{ id: 'current', label: 'Current (round 10 · v3 Array lineage)' }, { id: 'r8a', label: 'Round 8 A · camera on a yoke' }, { id: 'r8b', label: 'Round 8 B · anxious robot' }, { id: 'r6', label: 'Round 6 · eye in a socket' }, { id: 'r5', label: 'Round 5 · camera on a yoke' }, { id: 'r4', label: 'Round 4 · first 3D' }, { id: '2d', label: 'Original 2D frames' }],
   throttler: [{ id: 'current', label: 'Current (round 12 · data stream)' }, { id: 'r11', label: 'Round 11 · core on a rod' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
-  sandbox: [{ id: 'current', label: 'Current (round 13 · containment rig, Mk I-II)' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
+  sandbox: [{ id: 'current', label: 'Current (round 14 · containment prism, Mk I-II)' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
 };
 let version: Version = 'current';
 /** What the lab needs from any tower, whichever round it comes from. */
@@ -50,6 +51,7 @@ function makeTower(kind: Lineage, stage: Stage): LabTower {
   if (version === 'r8b' && kind === 'inspector') return new InspectorRobot(tier) as unknown as LabTower;
   if (version === 'r11' && kind === 'throttler') return new ThrottlerR11(tier) as unknown as LabTower;
   if (version === 'r10' && kind === 'throttler') return new ThrottlerR10(tier) as unknown as LabTower;
+  if (version === 'r13' && kind === 'sandbox') return new SandboxR13(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
   if (version === 'r12' && kind === 'sandbox') return new SandboxR12(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
   if (version === 'r11' && kind === 'sandbox') return new SandboxR11(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
   if (version === 'r10' && kind === 'sandbox') return new SandboxR10(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
@@ -169,7 +171,7 @@ function buildWorld(): void {
   world = new THREE.Group();
   scene.add(world);
   const L = LINEAGES[lineage];
-  const n = lineage === 'sandbox' && version === 'current' ? 2 : L.stages.length;
+  const n = lineage === 'sandbox' && (version === 'current' || version === 'r13') ? 2 : L.stages.length;
   const spacing = n > 3 ? 1.85 : 2.3;
   BW = Math.max(8.4, n * spacing + 1.6);
   BD = 5.6;
@@ -209,8 +211,8 @@ function buildWorld(): void {
   for (const sx of [-1, 1]) { const mouth = box(0.08, 0.2, 0.8, GEN.trim, 0.01); mouth.position.set(sx * (BW / 2 - 0.85), 0, TUNNEL_Z); world.add(mouth); }
   // towers
   slots.forEach((s) => s.tower.root.parent?.remove(s.tower.root));
-  // the round 13 Sandbox rig has Mk I and Mk II so far; its branches come next
-  const stages = lineage === 'sandbox' && version === 'current' ? L.stages.slice(0, 2) : L.stages;
+  // the round 13-14 Sandbox has Mk I and Mk II so far; its branches come next
+  const stages = lineage === 'sandbox' && (version === 'current' || version === 'r13') ? L.stages.slice(0, 2) : L.stages;
   slots = stages.map(([stage, name, nick], i) => {
     const tower = makeTower(lineage, stage);
     const x = (i - (n - 1) / 2) * spacing;
