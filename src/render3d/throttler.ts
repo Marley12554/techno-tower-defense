@@ -1,29 +1,38 @@
 /**
- * Throttler (round 10): a heavy iris valve that pinches the link. Calm, heavy,
+ * Throttler (round 11): a heavy valve that pinches the link. Calm, heavy,
  * inevitable: it never looks at anything. Four-fold symmetry (the Inspector is
- * three-fold). Designed backwards from Mk IV DEADLOCK (deadbolts on the pylon
- * heads, later), so nothing here is a dead end.
+ * three-fold). Designed backwards from Mk IV DEADLOCK (deadbolts that slide out
+ * of the pylon heads into the ring, later).
  *
- * Part          Mk I GATE             Mk II CLAMP                    Mk III CHOKEPOINT
- * iris drum     drum, 6-blade iris    same drum, 8 blades, vents     + inner counter-rotating iris   (slow)
- * core          glows in the iris     rises on a spindle when alert  spindle telescopes into the ring
- * bolts > arms  4 bolt heads          bolts become 4 clamp arms      arms telescope up into pylons    (range)
- * energy ring   -                     -                              thin ring held by the pylon tips (+25% dmg)
- * base          plinth                + wide base ring               + conduits up the pylons
- *
- * The drum is the same size at every tier (no pedestal growth). Behavior:
- * idle, the iris breathes slowly and the field drifts inward; with a hostile
- * near, the core rises slowly, the iris closes in three heavy steps, the field
- * tightens and the ring draws in.
+ * Growth, part by part (nothing that appears is ever removed):
+ * - aperture: a real iris (pivoting blades under a housing). 6 blades > 8 blades
+ *   > + a second, counter-rotating choke stage above the first (two-stage valve).
+ * - actuator ring: the housing turns to drive the blades. Mk I a plain ring with
+ *   index marks > Mk II a toothed ring driven by four pinions.
+ * - bolts > drive units > pylons: 4 bolt heads > 4 drive units on a base ring
+ *   (jaw gripping the drum, motor housing, pinion meshing with the ring) > the
+ *   uprights continue into pylons that carry the upper choke stage and, on
+ *   hydraulic rams, the energy ring (the +25% amplifier).
+ * - core: sunk in the throat when idle (visible through the open iris) > rises
+ *   on a spindle when a hostile is near and the iris closes behind it > rises
+ *   through both stages into the ring, which the rams lower to meet it.
+ * - footing: plinth > + base ring with inlaid light > + braced foundation with
+ *   corner pads and lit side strips; the drum vents light up.
  */
 import * as THREE from 'three';
-import { GEN, MAT, ROLE, at, box, cyl, joint, ring } from './kit';
+import { GEN, MAT, ROLE, annulus, at, box, cyl, joint, ring, strut, wall } from './kit';
+import { Aperture } from './aperture';
 import { Tower3D } from './core';
 
 const D = Math.PI / 180;
-const DRUM_R = 0.17, DRUM_H = 0.12, PLINTH_R = 0.22, PLINTH_H = 0.04, BASE_H = 0.03, ARM_R = 0.255, IRIS_R = 0.155;
-/** Iris: cover plate inner edge, blade length; open = blades hidden under the cover, closed = a small hole round the spindle. */
-const COVER_R = 0.095, IRIS_L = 0.075;
+const DRUM_R = 0.17, DRUM_H = 0.12, PLINTH_R = 0.22, PLINTH_H = 0.04, BASE_H = 0.03, FOUND_H = 0.025, ARM_R = 0.255;
+const THROAT_R = 0.15, THROAT_D = 0.06;
+const BEZ_R = DRUM_R + 0.004, BEZ_H = 0.016, BEZ_IN = 0.118;
+const CORE_R = 0.034;
+/** Upper choke stage (Mk III). */
+const UP_R = 0.145, UP_H = 0.026, UP_IN = 0.094, UP_GAP = 0.09;
+const PYL_H = 0.11, RAM_IDLE = 0.05, RAM_ENG = 0.008;
+const TURN = 0.6; // actuator ring travel, radians, open > closed
 
 const FIELD_VS = `varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 /** Thin bands drifting inward toward the tower: traffic being compressed. */
@@ -40,7 +49,11 @@ void main() {
 }`;
 
 export class Throttler extends Tower3D {
-  private blades: { m: THREE.Object3D; th: number; dir: 1 | -1 }[] = [];
+  private lower: Aperture;
+  private upper: Aperture | null = null;
+  private bezel = new THREE.Group();
+  private pinions: THREE.Object3D[] = [];
+  private rams: { ram: THREE.Object3D; head: THREE.Object3D; base: number }[] = [];
   private coreMat: THREE.MeshStandardMaterial;
   private coreG = new THREE.Group();
   private coreY0: number;
@@ -50,10 +63,12 @@ export class Throttler extends Tower3D {
   private fieldU = { uT: { value: 0 }, uOpacity: { value: 0.035 }, uColor: { value: ROLE.sup.clone() } };
   private ringG: THREE.Group | null = null;
   private ringMats: THREE.MeshBasicMaterial[] = [];
+  private ringY0 = 0;
   private steps = 0;
   private stepT = 0;
   private close = 0;
   private rise = 0;
+  private drop = 0;
   private breath = Math.random() * 6;
   private drift = 0;
 
@@ -63,114 +78,177 @@ export class Throttler extends Tower3D {
     this.coreMat = this.addGlow(col, 0.6, 3.0);
     const trimMat = this.addGlow(col, 0.35, 1.8);
     const padMat = this.addGlow(col, 0.5, 2.6);
-    const bladeMat = new THREE.MeshStandardMaterial({ color: '#4a4660', metalness: 0.75, roughness: 0.28 });
-    this.base(col, [0.45, 0.6, 0.7][T - 1], [0.26, 0.34, 0.36][T - 1]);
+    const ventMat = T === 3 ? this.addGlow(col, 0.3, 1.4) : MAT.well;
+    const bladeMat = new THREE.MeshStandardMaterial({ color: '#5d5a72', metalness: 0.8, roughness: 0.26 });
+    this.base(col, [0.45, 0.6, 0.75][T - 1], [0.26, 0.34, 0.42][T - 1]);
     this.range = [1.7, 2.0, 2.3][T - 1];
 
-    /* -------------------------------------------------------------- base */
+    /* ------------------------------------------------------------ footing */
     let y = 0;
+    if (T === 3) this.foundation(trimMat);
+    if (T === 3) y = FOUND_H;
     if (T >= 2) {
-      at(cyl(0.31, BASE_H, GEN.gunmetalDark, 48), 0, 0, 0, r);
-      joint(at(ring(0.31, 0.005, GEN.trim, 64), 0, BASE_H - 0.004, 0, r));
-      y = BASE_H;
+      at(cyl(0.31, BASE_H, GEN.gunmetalDark, 48), 0, y, 0, r);
+      joint(at(ring(0.31, 0.005, GEN.trim, 64), 0, y + BASE_H - 0.004, 0, r));
+      joint(at(ring(0.311, 0.0035, trimMat, 64), 0, y + 0.012, 0, r)); // inlaid light
+      for (let i = 0; i < 16; i++) { // bolted flange
+        const a = (i + 0.5) * 22.5 * D;
+        joint(at(cyl(0.011, 0.007, GEN.trim, 6), Math.sin(a) * 0.285, y + BASE_H, Math.cos(a) * 0.285, r));
+      }
+      y += BASE_H;
     }
     const y0 = y;
     at(cyl(PLINTH_R, PLINTH_H, GEN.gunmetal, 48), 0, y, 0, r);
     joint(at(ring(PLINTH_R, 0.005, GEN.trim, 64), 0, y + PLINTH_H - 0.004, 0, r));
     joint(at(ring(PLINTH_R + 0.001, 0.004, trimMat, 64), 0, y + 0.014, 0, r)); // inlaid light
     y += PLINTH_H;
-    // Mk I's bolt heads: at Mk II the clamp arms mount on them
+    // Mk I's bolt heads: from Mk II the drive units' jaws come down over them
     for (let k = 0; k < 4; k++) {
       const a = 45 * D + k * 90 * D;
       joint(at(cyl(0.016, 0.01, GEN.trim, 12), Math.sin(a) * 0.2, y, Math.cos(a) * 0.2, r));
     }
 
-    /* -------------------------------------------------------------- drum */
+    /* --------------------------------------------- drum with a real throat */
     const drumY = y;
-    at(cyl(DRUM_R, DRUM_H, GEN.armor, 48), 0, y, 0, r);
+    at(wall(DRUM_R, DRUM_H, GEN.armor), 0, y, 0, r);
     joint(at(ring(DRUM_R + 0.002, 0.005, GEN.rubber, 64), 0, y + 0.03, 0, r));
-    if (T >= 2) { // vents around the drum
+    if (T >= 2) { // vents round the drum (lit at Mk III)
       for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2;
-        const v = joint(at(box(0.014, 0.045, 0.006, MAT.well, 0.002), Math.sin(a) * (DRUM_R + 0.001), y + 0.045, Math.cos(a) * (DRUM_R + 0.001), r));
+        const a = (i / 16) * Math.PI * 2 + Math.PI / 16;
+        const v = joint(at(box(0.014, 0.045, 0.006, ventMat, 0.002), Math.sin(a) * (DRUM_R + 0.001), y + 0.045, Math.cos(a) * (DRUM_R + 0.001), r));
         v.rotation.y = a;
       }
     }
     y += DRUM_H;
     const top = y;
-    joint(at(ring(DRUM_R, 0.011, GEN.trim, 64), 0, top, 0, r));
-    joint(at(cyl(IRIS_R, 0.004, MAT.well, 40), 0, top - 0.003, 0, r));
+    at(annulus(THROAT_R, DRUM_R, GEN.armor), 0, top, 0, r);
+    at(wall(THROAT_R, THROAT_D, GEN.gunmetalDark, true), 0, top - THROAT_D, 0, r);
+    at(annulus(0, THROAT_R, MAT.well), 0, top - THROAT_D, 0, r);
 
-    /* ------------------------------------------------------------- iris */
-    // blades slide in from under an annular cover plate, twisting as they close (a real iris)
-    const layer = (n: number, yy: number, dir: 1 | -1) => {
-      for (let i = 0; i < n; i++) {
-        const th = (i / n) * Math.PI * 2 + (dir < 0 ? Math.PI / n : 0);
-        const m = at(box(0.07, 0.004, IRIS_L, bladeMat, 0.0015), 0, yy + i * 0.0006, 0, r);
-        m.castShadow = false;
-        m.rotation.z = dir * 0.04;
-        this.blades.push({ m, th, dir });
+    /* ------------------------------------------------------- lower iris */
+    this.lower = new Aperture({ n: T === 1 ? 6 : 8, rp: 0.14, open: 0.122, closed: 0.018, ro: 0.158, len: 0.152, mat: bladeMat });
+    at(this.lower.group, 0, top + 0.002, 0, r);
+
+    /* ------------------------------------- actuator ring (turns the blades) */
+    at(this.bezel, 0, top, 0, r);
+    at(wall(BEZ_R, BEZ_H, GEN.armor), 0, -0.002, 0, this.bezel);
+    at(annulus(BEZ_IN, BEZ_R, GEN.armor), 0, BEZ_H - 0.002, 0, this.bezel);
+    at(wall(BEZ_IN, 0.002, GEN.gunmetalDark, true), 0, BEZ_H - 0.004, 0, this.bezel);
+    joint(at(ring(BEZ_R, 0.004, GEN.trim, 64), 0, BEZ_H - 0.003, 0, this.bezel));
+    joint(at(ring(BEZ_IN + 0.003, 0.0025, GEN.trim, 64), 0, BEZ_H - 0.002, 0, this.bezel));
+    for (let k = 0; k < 4; k++) { // index marks show the ring turning
+      const a = k * 90 * D;
+      const m = joint(at(box(0.006, 0.003, 0.03, trimMat, 0.001), Math.sin(a) * 0.145, BEZ_H - 0.003, Math.cos(a) * 0.145, this.bezel));
+      m.rotation.y = a;
+    }
+    if (T >= 2) { // teeth for the drive pinions
+      for (let i = 0; i < 44; i++) {
+        const a = (i / 44) * Math.PI * 2;
+        const m = joint(at(box(0.007, BEZ_H - 0.006, 0.008, GEN.trim, 0.0015), Math.sin(a) * (BEZ_R + 0.003), 0.001, Math.cos(a) * (BEZ_R + 0.003), this.bezel));
+        m.rotation.y = a;
       }
-    };
-    layer(T === 1 ? 6 : 8, top + 0.002, 1);
-    if (T === 3) layer(8, top - 0.0035, -1);
-    const cg = new THREE.RingGeometry(COVER_R, DRUM_R, 64); cg.rotateX(-Math.PI / 2);
-    const cover = at(new THREE.Mesh(cg, GEN.armor), 0, top + 0.009, 0, r);
-    cover.receiveShadow = true;
-    joint(at(ring(COVER_R, 0.004, GEN.trim, 64), 0, top + 0.009, 0, r));
+    }
 
     /* -------------------------------------------------- core on a spindle */
-    this.coreY0 = top - 0.025;
-    this.coreRise = [0.06, 0.1, 0.2][T - 1];
+    this.coreY0 = top - CORE_R - 0.003;
     at(this.coreG, 0, this.coreY0, 0, r);
-    at(new THREE.Mesh(new THREE.SphereGeometry(0.036, 20, 14), this.coreMat), 0, 0.036, 0, this.coreG);
-    joint(at(ring(0.036, 0.005, GEN.trim), 0, 0.036, 0, this.coreG));
-    // spindle segments (one per tier, telescoping) hang below the core into the drum
-    for (let i = 0; i < T; i++) {
-      const s = joint(at(cyl(0.013 - i * 0.002, 0.1, i % 2 ? GEN.trim : GEN.gunmetal, 12), 0, -0.1, 0, this.coreG));
+    at(new THREE.Mesh(new THREE.SphereGeometry(CORE_R, 24, 16), this.coreMat), 0, 0, 0, this.coreG);
+    joint(at(ring(CORE_R, 0.005, GEN.trim), 0, 0, 0, this.coreG));
+    for (let i = 0; i < T; i++) { // telescoping spindle, one segment per tier
+      const s = joint(at(cyl(0.011 - i * 0.0018, 0.11, i % 2 ? GEN.trim : GEN.gunmetal, 12), 0, -0.11, 0, this.coreG));
       this.spindles.push(s);
     }
 
-    /* --------------------------------------------- clamp arms and pylons */
+    /* ------------------------------------------- drive units and pylons */
+    const uTop = top + 0.036; // top of the drive upright (world)
+    const upY = top + UP_GAP; // bottom of the upper choke stage (world)
     if (T >= 2) {
       for (let k = 0; k < 4; k++) {
         const a = 45 * D + k * 90 * D;
         const g = at(new THREE.Group(), Math.sin(a) * ARM_R, y0, Math.cos(a) * ARM_R, r);
-        g.rotation.y = a;
-        const armH = top - y0 + 0.01;
-        joint(at(box(0.055, armH, 0.055, GEN.armor, 0.008), 0, 0, 0, g)); // joint: on the diagonal, the round plinth's bounding box falsely overlaps it
-        joint(at(box(0.06, 0.008, 0.06, GEN.trim, 0.002), 0, armH - 0.012, 0, g));
-        // jaw reaching in to grip the drum, with a rubber pad on the drum
+        g.rotation.y = a; // local -Z points at the drum
+        const uH = uTop - y0;
+        joint(at(box(0.056, uH, 0.056, GEN.armor, 0.008), 0, 0, 0, g)); // joint: on the diagonal the round plinth's bounding box falsely overlaps it
+        joint(at(box(0.062, 0.008, 0.062, GEN.trim, 0.002), 0, uH - 0.004, 0, g));
+        // jaw gripping the drum, over Mk I's bolt head
         const jawY = drumY - y0 + DRUM_H * 0.5 - 0.02;
-        const reach = ARM_R - DRUM_R - 0.0275;
-        joint(at(box(0.042, 0.04, reach + 0.004, MAT.heavy, 0.005), 0, jawY, -0.0275 - reach / 2, g));
+        const reach = ARM_R - DRUM_R - 0.028;
+        joint(at(box(0.042, 0.04, reach + 0.004, MAT.heavy, 0.005), 0, jawY, -0.028 - reach / 2, g));
         joint(at(box(0.046, 0.046, 0.006, GEN.rubber, 0.002), 0, jawY - 0.003, -(ARM_R - DRUM_R) + 0.001, g));
-        joint(at(box(0.012, armH * 0.55, 0.004, trimMat, 0.002), 0, armH * 0.2, 0.0285, g)); // status strip
+        joint(at(box(0.012, uH * 0.5, 0.004, trimMat, 0.002), 0, uH * 0.22, 0.0285, g)); // status strip
+        // motor housing reaching in over the actuator ring, with a pinion meshing its teeth
+        const pz = -(ARM_R - (BEZ_R + 0.003 + 0.016));
+        const hy = top + BEZ_H + 0.003 - y0;
+        joint(at(box(0.05, 0.02, -pz + 0.046, GEN.armor, 0.006), 0, hy, (pz - 0.018 + 0.028) / 2, g));
+        joint(at(box(0.026, 0.004, 0.03, padMat, 0.0015), 0, hy + 0.019, 0.0, g)); // drive light
+        // motor can standing over the pinion it turns: finned, with a lit band
+        const mc = at(new THREE.Group(), 0, hy + 0.02, pz, g);
+        at(cyl(0.018, 0.036, GEN.gunmetal, 20), 0, 0, 0, mc);
+        for (const fy of [0.008, 0.016, 0.024]) joint(at(ring(0.0185, 0.0028, GEN.trim, 24), 0, fy, 0, mc));
+        joint(at(ring(0.0186, 0.0022, padMat, 24), 0, 0.031, 0, mc));
+        joint(at(cyl(0.013, 0.006, GEN.trim, 16), 0, 0.036, 0, mc));
+        const pin = at(new THREE.Group(), 0, 0.001 + top - y0, pz, g);
+        joint(at(cyl(0.011, BEZ_H + 0.002, GEN.gunmetal, 16), 0, 0, 0, pin));
+        for (let i = 0; i < 8; i++) {
+          const pa = (i / 8) * Math.PI * 2;
+          const m = joint(at(box(0.005, BEZ_H - 0.004, 0.006, GEN.trim, 0.0012), Math.sin(pa) * 0.013, 0.002, Math.cos(pa) * 0.013, pin));
+          m.rotation.y = pa;
+        }
+        this.pinions.push(pin);
         if (T === 3) {
-          // the arm telescopes up into a pylon whose tip emitter holds the ring
-          const pH = 0.24;
-          joint(at(box(0.046, 0.014, 0.046, GEN.trim, 0.003), 0, armH, 0, g));
-          at(box(0.038, pH, 0.038, GEN.gunmetal, 0.006), 0, armH + 0.014, 0, g);
-          joint(at(box(0.008, pH - 0.04, 0.004, trimMat, 0.002), 0, armH + 0.03, 0.0195, g)); // conduit
-          const tipY = armH + 0.014 + pH;
-          const head = joint(at(box(0.05, 0.035, 0.05, GEN.armor, 0.006), 0, tipY - 0.035, 0, g));
-          head.rotation.x = 0;
-          joint(at(box(0.03, 0.02, 0.006, padMat, 0.002), 0, tipY - 0.028, -0.0255, g)); // emitter pad
+          // the upright continues into a pylon; a hydraulic ram lifts the head that holds the ring
+          joint(at(box(0.05, 0.01, 0.05, GEN.trim, 0.003), 0, uH, 0, g));
+          at(box(0.042, PYL_H, 0.042, GEN.gunmetal, 0.006), 0, uH + 0.01, 0, g);
+          joint(at(box(0.008, PYL_H - 0.03, 0.004, trimMat, 0.002), 0, uH + 0.025, 0.0205, g)); // conduit
+          const pTop = uH + 0.01 + PYL_H;
+          joint(at(box(0.034, 0.006, 0.034, GEN.trim, 0.002), 0, pTop - 0.003, 0, g)); // ram gland
+          const ram = joint(at(cyl(0.011, 1, GEN.fin, 16), 0, pTop, 0, g));
+          const head = at(new THREE.Group(), 0, pTop, 0, g);
+          joint(at(box(0.054, 0.036, 0.054, GEN.armor, 0.007), 0, 0, 0, head));
+          joint(at(box(0.058, 0.006, 0.058, GEN.trim, 0.002), 0, 0.033, 0, head));
+          joint(at(box(0.032, 0.02, 0.006, padMat, 0.002), 0, 0.008, -0.027, head)); // emitter pad, faces the ring
+          this.rams.push({ ram, head, base: pTop });
+          // arm carrying the upper choke stage
+          const az0 = -0.021, az1 = -(ARM_R - UP_R) - 0.004;
+          joint(at(box(0.03, 0.016, az0 - az1, GEN.armor, 0.004), 0, upY + 0.005 - y0, (az0 + az1) / 2, g));
         }
       }
-      if (T === 3) {
-        const ringY = y0 + (top - y0 + 0.01) + 0.014 + 0.24 - 0.018;
-        this.ringG = at(new THREE.Group(), 0, ringY, 0, r);
-        const R = ARM_R - 0.03;
-        const core = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.8), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
-        const soft = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false });
-        const glint = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(2.4), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
-        this.ringMats.push(core, soft, glint);
-        const t1 = new THREE.TorusGeometry(R, 0.0032, 6, 96); t1.rotateX(Math.PI / 2);
-        const t2 = new THREE.TorusGeometry(R, 0.014, 8, 96); t2.rotateX(Math.PI / 2);
-        const t3 = new THREE.TorusGeometry(R, 0.0055, 6, 24, 0.7); t3.rotateX(Math.PI / 2); // a bright arc that travels round
-        this.ringG.add(new THREE.Mesh(t1, core), new THREE.Mesh(t2, soft), new THREE.Mesh(t3, glint));
-      }
+    }
+
+    /* --------------------------------------------- upper choke stage (Mk III) */
+    if (T === 3) {
+      const u = at(new THREE.Group(), 0, upY, 0, r);
+      at(wall(UP_R, UP_H, GEN.armor), 0, 0, 0, u);
+      at(annulus(0.1, UP_R, GEN.gunmetalDark, true), 0, 0, 0, u);
+      at(wall(0.1, 0.005, GEN.gunmetalDark, true), 0, 0, 0, u);
+      at(annulus(UP_IN, UP_R, GEN.armor), 0, UP_H, 0, u);
+      at(wall(UP_IN, 0.005, GEN.gunmetalDark, true), 0, UP_H - 0.005, 0, u);
+      joint(at(ring(UP_R, 0.004, GEN.trim, 64), 0, UP_H - 0.001, 0, u));
+      joint(at(ring(UP_IN + 0.003, 0.0025, GEN.trim, 64), 0, UP_H, 0, u));
+      joint(at(ring(UP_R + 0.001, 0.003, trimMat, 64), 0, UP_H * 0.45, 0, u)); // inlaid light
+      this.upper = new Aperture({ n: 8, rp: 0.122, open: 0.1, closed: 0.018, ro: 0.138, len: 0.132, mat: bladeMat, dir: -1 });
+      at(this.upper.group, 0, 0.008, 0, u);
+    }
+
+    /* --------------------------------------------------- energy ring (Mk III) */
+    if (T === 3) {
+      const headLocal = this.rams[0].base + RAM_IDLE + 0.018; // emitter height above y0
+      this.ringY0 = y0 + headLocal;
+      this.ringG = at(new THREE.Group(), 0, this.ringY0, 0, r);
+      const R = ARM_R - 0.03;
+      const core = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.8), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+      const soft = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false });
+      const glint = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(2.4), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+      this.ringMats.push(core, soft, glint);
+      const t1 = new THREE.TorusGeometry(R, 0.0032, 6, 96); t1.rotateX(Math.PI / 2);
+      const t2 = new THREE.TorusGeometry(R, 0.014, 8, 96); t2.rotateX(Math.PI / 2);
+      const t3 = new THREE.TorusGeometry(R, 0.0055, 6, 24, 0.7); t3.rotateX(Math.PI / 2); // a bright arc that travels round
+      this.ringG.add(new THREE.Mesh(t1, core), new THREE.Mesh(t2, soft), new THREE.Mesh(t3, glint));
+      // engaged, the core rises to meet the lowered ring
+      this.coreRise = this.ringY0 - (RAM_IDLE - RAM_ENG) - this.coreY0;
+    } else {
+      // high enough that the closed iris (and its housing) sits under the core
+      this.coreRise = [0.088, 0.11][T - 1];
     }
 
     /* ------------------------------------------------------ ground field */
@@ -180,42 +258,73 @@ export class Throttler extends Tower3D {
     this.field.renderOrder = 2;
   }
 
+  /** Mk III: a rounded-square foundation, corner pads braced up to the drive units, lit side strips. */
+  private foundation(lit: THREE.Material): void {
+    const r = this.root, S = 0.36, C = 0.1;
+    const sh = new THREE.Shape();
+    sh.moveTo(-S + C, -S); sh.lineTo(S - C, -S); sh.quadraticCurveTo(S, -S, S, -S + C); sh.lineTo(S, S - C); sh.quadraticCurveTo(S, S, S - C, S);
+    sh.lineTo(-S + C, S); sh.quadraticCurveTo(-S, S, -S, S - C); sh.lineTo(-S, -S + C); sh.quadraticCurveTo(-S, -S, -S + C, -S);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: FOUND_H - 0.004, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.004, bevelSegments: 2, curveSegments: 6 });
+    g.rotateX(-Math.PI / 2); g.translate(0, 0.002, 0);
+    const m = at(new THREE.Mesh(g, GEN.gunmetalDark), 0, 0, 0, r);
+    m.castShadow = true; m.receiveShadow = true;
+    for (let k = 0; k < 4; k++) {
+      const a = k * 90 * D;
+      // lit strip inlaid in each side
+      const s = joint(at(box(0.16, 0.005, 0.004, lit, 0.0015), Math.sin(a) * (S + 0.003), 0.01, Math.cos(a) * (S + 0.003), r));
+      s.rotation.y = a;
+      // corner pad with a light stud, braced up to the drive unit
+      const c = a + 45 * D, pr = 0.4;
+      const px = Math.sin(c) * pr, pz = Math.cos(c) * pr;
+      joint(at(box(0.07, 0.022, 0.07, GEN.armor, 0.006), px, FOUND_H, pz, r)).rotation.y = c; // joint: diagonal, the base ring's bounding box falsely overlaps it
+      joint(at(cyl(0.011, 0.005, lit, 14), px, FOUND_H + 0.022, pz, r));
+      const ur = ARM_R + 0.028; // outer face of the drive upright
+      r.add(joint(strut(new THREE.Vector3(Math.sin(c) * (pr - 0.02), FOUND_H + 0.018, Math.cos(c) * (pr - 0.02)), new THREE.Vector3(Math.sin(c) * ur, 0.2, Math.cos(c) * ur), 0.011, GEN.armor)));
+    }
+  }
+
   protected animate(dt: number, t: number, targets: THREE.Vector3[]): void {
     const near = targets.length > 0;
     this.locks.length = 0;
-
-    // the iris closes in three heavy steps while a hostile is near, and opens back the same way
-    this.stepT -= dt;
-    if (this.stepT <= 0) {
-      if (near && this.steps < 3) { this.steps++; this.stepT = 0.6; }
-      else if (!near && this.steps > 0) { this.steps--; this.stepT = 0.45; }
-    }
-    this.close += (this.steps / 3 - this.close) * Math.min(1, dt * 7);
     this.breath += dt * Math.PI * 2 * 0.14;
     const b = 0.5 + 0.5 * Math.sin(this.breath);
-    const c = Math.min(1, this.close + 0.08 * b * (1 - this.close));
-    const rho = COVER_R + IRIS_L / 2 - c * (COVER_R - 0.02); // blade center radius: hidden under the cover > pinched
-    for (const { m, th, dir } of this.blades) {
-      m.position.x = Math.sin(th) * rho; m.position.z = Math.cos(th) * rho;
-      m.rotation.y = th + dir * (0.25 + 0.55 * c);
-    }
 
-    // the core rises slowly on its spindle
-    this.rise += ((near ? 1 : 0) - this.rise) * Math.min(1, dt * 1.1);
+    // the core rises first; the iris closes behind it in three heavy steps, and must be
+    // open again before the core sinks back into the throat
+    const holdUp = near || this.steps > 0 || this.close > 0.03;
+    this.rise += ((holdUp ? 1 : 0) - this.rise) * Math.min(1, dt * 1.1);
+    this.stepT -= dt;
+    if (this.stepT <= 0) {
+      if (near && this.rise > 0.9 && this.steps < 3) { this.steps++; this.stepT = 0.6; }
+      else if (!near && this.steps > 0) { this.steps--; this.stepT = 0.45; }
+    }
+    this.close += (this.steps / 3 - this.close) * Math.min(1, dt * 6);
+    const c = Math.min(1, this.close + 0.06 * b * (1 - this.close)); // idle: the blades breathe at the edge of the opening
+    this.lower.set(c);
+    this.upper?.set(Math.min(1, c * 1.15));
+    this.bezel.rotation.y = c * TURN;
+    for (const p of this.pinions) p.rotation.y = -c * TURN * ((BEZ_R + 0.003) / 0.013);
+
     const e = this.rise * this.rise * (3 - 2 * this.rise);
     this.coreG.position.y = this.coreY0 + this.coreRise * e;
-    this.spindles.forEach((s, i) => { s.position.y = -0.1 - (this.coreRise * e * i) / Math.max(1, this.spindles.length); });
+    this.spindles.forEach((s, i) => { s.position.y = -0.11 - (this.coreRise * e * i) / this.spindles.length; });
     this.coreMat.emissiveIntensity += b * 0.5 * (1 - this.alert);
+
+    // Mk III: the rams lower the heads and the ring onto the risen core
+    this.drop += ((near ? 1 : 0) - this.drop) * Math.min(1, dt * 0.9);
+    const ed = this.drop * this.drop * (3 - 2 * this.drop);
+    const ramLen = RAM_IDLE + (RAM_ENG - RAM_IDLE) * ed;
+    for (const { ram, head, base } of this.rams) { ram.scale.y = ramLen; head.position.y = base + ramLen; }
 
     // field: drifts inward slowly; faster and brighter while throttling
     this.drift += dt * (0.12 + this.alert * 0.22);
     this.fieldU.uT.value = this.drift;
     this.fieldU.uOpacity.value = 0.035 + this.alert * 0.07 + b * 0.01;
 
-    // energy ring (Mk III): turns slowly, draws in and brightens while throttling
     if (this.ringG) {
+      this.ringG.position.y = this.ringY0 - (RAM_IDLE - ramLen);
       this.ringG.rotation.y += dt * (0.25 + this.alert * 0.5);
-      this.ringG.scale.setScalar(1 - this.alert * 0.05);
+      this.ringG.scale.setScalar(1 - this.alert * 0.04);
       this.ringMats[0].opacity = 0.55 + this.alert * 0.35;
       this.ringMats[1].opacity = 0.1 + this.alert * 0.12 + b * 0.03;
     }

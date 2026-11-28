@@ -12,6 +12,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildTower, type FireEvent, type Stage } from '../../src/render3d/towers';
+import { ThrottlerR10 } from '../../src/render3d/legacy/r10-throttler';
+import { SandboxR10 } from '../../src/render3d/legacy/r10-sandbox';
 import { buildTower as buildR6 } from '../../src/render3d/legacy/r6';
 import { InspectorCamera } from '../../src/render3d/legacy/r8-camera';
 import { InspectorRobot } from '../../src/render3d/legacy/r8-robot';
@@ -30,11 +32,11 @@ const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean;
   sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'MK I', 'CELL'], ['mk2', 'MK II', 'VAULT'], ['cluster1', 'CLUSTER I', 'SATELLITES'], ['remote1', 'REMOTE I', 'RELAY']] },
 };
 /* Older rounds stay viewable for comparison, behind the ⋯ menu. */
-type Version = 'current' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
+type Version = 'current' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
 const VERSIONS: Record<Lineage, { id: Version | '2d'; label: string }[]> = {
   inspector: [{ id: 'current', label: 'Current (round 10 · v3 Array lineage)' }, { id: 'r8a', label: 'Round 8 A · camera on a yoke' }, { id: 'r8b', label: 'Round 8 B · anxious robot' }, { id: 'r6', label: 'Round 6 · eye in a socket' }, { id: 'r5', label: 'Round 5 · camera on a yoke' }, { id: 'r4', label: 'Round 4 · first 3D' }, { id: '2d', label: 'Original 2D frames' }],
-  throttler: [{ id: 'current', label: 'Current (round 10)' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
-  sandbox: [{ id: 'current', label: 'Current (round 10)' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
+  throttler: [{ id: 'current', label: 'Current (round 11)' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
+  sandbox: [{ id: 'current', label: 'Current (round 11)' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
 };
 let version: Version = 'current';
 /** What the lab needs from any tower, whichever round it comes from. */
@@ -43,6 +45,8 @@ function makeTower(kind: Lineage, stage: Stage): LabTower {
   const tier = (stage === 'mk1' ? 1 : stage === 'mk2' ? 2 : 3) as 1 | 2 | 3;
   if (version === 'r8a' && kind === 'inspector') return new InspectorCamera(tier) as unknown as LabTower;
   if (version === 'r8b' && kind === 'inspector') return new InspectorRobot(tier) as unknown as LabTower;
+  if (version === 'r10' && kind === 'throttler') return new ThrottlerR10(tier) as unknown as LabTower;
+  if (version === 'r10' && kind === 'sandbox') return new SandboxR10(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
   const old = kind === 'throttler' ? 'limiter' : kind; // older rounds still call it the limiter
   if (version === 'r7' && kind !== 'inspector') return buildPrev(old as 'limiter' | 'sandbox', stage) as unknown as LabTower;
   if (version === 'r6') return buildR6(old, stage) as unknown as LabTower;
@@ -532,6 +536,7 @@ function frame(now: number): void {
       .filter((p) => p.pos.z > WALL_Z && Math.hypot(p.pos.x - s.x, p.pos.z - s.z) <= s.tower.range)
       .sort((a, b) => Math.hypot(a.pos.x - s.x, a.pos.z - s.z) - Math.hypot(b.pos.x - s.x, b.pos.z - s.z))
       .map((p) => p.pos);
+    if (pinned === slots.indexOf(s)) ts.unshift(pinPos.set(s.x + 0.9, 0.12, s.z + 0.9));
     s.tower.update(dt, tAcc, solo === null || slots[solo] === s ? ts : []);
     for (const l of s.tower.locks) lockSet.add(l);
   }
@@ -553,6 +558,8 @@ function frame(now: number): void {
   frames++;
   if (now - fpsAt > 1000) { fpsEl.textContent = `${Math.round((frames * 1000) / (now - fpsAt))} FPS`; frames = 0; fpsAt = now; }
 }
+let pinned: number | null = null;
+const pinPos = new THREE.Vector3();
 requestAnimationFrame(frame);
 (window as unknown as { __lab: unknown }).__lab = {
   get slots() { return slots; },
@@ -561,6 +568,8 @@ requestAnimationFrame(frame);
   setVersion: (v: Version) => { version = v; buildWorld(); },
   setView: (a: number, el: number) => { azim = a; elev = el; },
   setLineage: (l: Lineage) => { lineage = l; buildWorld(); },
+  /** Test hook: feeds tower i a fixed target in front of it (null to stop), so slow screenshots can catch any state. */
+  pin: (i: number | null) => { pinned = i; },
   /** Test hook: puts the hostile on the front straight just before tower i. */
   parkNear: (i: number) => {
     const v = new THREE.Vector3();

@@ -203,3 +203,20 @@ export function eyeCap(r: number, angle: number, mat: THREE.Material): THREE.Mes
   g.rotateX(Math.PI / 2);
   return new THREE.Mesh(g, mat);
 }
+
+/** Flat annulus facing up (or down), centered at its own origin. For housings with real openings instead of stacked discs. */
+export function annulus(r0: number, r1: number, mat: THREE.Material, down = false, seg = 64): THREE.Mesh {
+  const g = new THREE.RingGeometry(r0, r1, seg, 1);
+  g.rotateX(down ? Math.PI / 2 : -Math.PI / 2);
+  const m = new THREE.Mesh(g, mat);
+  m.receiveShadow = true;
+  return m;
+}
+/** Open cylinder wall, origin at bottom center. `inward` flips it so it is seen from inside (throats, lips). */
+export function wall(r: number, h: number, mat: THREE.Material, inward = false, seg = 64): THREE.Mesh {
+  const g = new THREE.CylinderGeometry(r, r, h, seg, 1, true);
+  g.translate(0, h / 2, 0);
+  const m = finish(new THREE.Mesh(g, mat));
+  if (inward) { m.scale.x = -1; m.castShadow = false; }
+  return m;
+}
