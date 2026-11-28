@@ -1,61 +1,74 @@
 /**
- * Sandbox (round 11): a vault built from interlocking tetromino blocks around a
- * containment chamber holding a tesseract. Guarded and ritualistic: sealed with a
- * heartbeat glowing through the seams between the pieces; to fire, the pieces
- * shift apart in stages like a Tetris stack, the core lifts and spins up, the
- * charge launches, and the vault reseals.
+ * Sandbox (round 12): a golem. A monolith of big interlocked tetromino blocks,
+ * bottom-heavy and bound with steel straps, around a containment chamber that
+ * holds the core (a cube at Mk I, a tesseract from Mk II). Mass and
+ * construction, no limbs and no head. Light lives only in the grooves between
+ * pieces: tight seams with a heartbeat glowing at the bottom of each, not gaps.
+ * Guarded and ritualistic: to fire, the capstone lifts and slides aside, the
+ * top ring of blocks shifts out, the core lifts and spins up, the charge
+ * launches, and the golem settles back and reseals.
  *
- * Four tiers per path: Mk I CELL > Mk II VAULT > (Cluster I or Remote I) > (Cluster
- * II or Remote II). Branch I is the third tier, so it must read as strongly as the
- * other towers' Mk III, and the two branches must not share a silhouette:
- * - Mk II VAULT: compact. Wider plinth, 4 braced I-piece pillars level with the
- *   vault, the lid splits in two, the Mk I cube becomes a tesseract (3D to 4D).
- * - CLUSTER I: wide. An outrigger arm cantilevers out of each pillar's top cell,
- *   knee-braced, carrying a containment pod with a mini cube, fed by a lit rail
- *   from the vault. Pods open with the lid and each launches a bomblet.
- *   (Cluster II HIVE stacks a second pod on each arm: 8 bomblets.)
- * - REMOTE I: tall. Every pillar telescopes up three cells; beams of tetromino
- *   cells tie the tops into a crown whose four emitter arms hold the tesseract up
- *   in the open. The vault stays sealed as the power base; the tesseract charges
- *   and beams the cage onto the target. Nothing turns to aim.
- *   (Remote II UPLINK turns the frame into a lattice carrying a dish round it.)
+ * Mechanics it shows (CLAUDE.md, Sandbox mechanics): the charge lands, a cell
+ * seals round whatever is there and detonates. Cluster = the cell splits into
+ * more cells (swarms). Remote = full isolation of one target (it can't miss).
+ *
+ * Four tiers per path, designed backwards from Cluster II HIVE (each shoulder
+ * gains a second row of magazine pods: 8 cells) and Remote II (Breach):
+ * - Mk I: a 4x4 footing layer and a 3x3 ring layer round the chamber, a capstone
+ *   block flush in the middle. The core is a plain cube.
+ * - Mk II: + a heavy plinth, + a second ring layer (a deeper chamber: a bigger
+ *   payload), + steel straps binding the layers, the capstone splits in two, the
+ *   cube becomes a tesseract (3D to 4D).
+ * - Cluster I (wide): two massive shoulder stacks lean on the body, strapped to
+ *   it, each carrying two magazine pods with a mini cube that launch as
+ *   bomblets beside the main charge and refill as the golem reseals.
+ * - Remote I (tall): the body stays sealed as the power base; a strapped column
+ *   of blocks rises from it, carrying a cradle with the tesseract up in the open.
+ *   To fire, four small blocks close round it into a sealed cell, which homes
+ *   onto its one target and can't miss; new blocks regrow on the cradle posts.
  */
 import * as THREE from 'three';
-import { GEN, MAT, ROLE, at, box, joint, strut } from './kit';
+import { GEN, MAT, ROLE, at, box, cyl, joint } from './kit';
 import { Tower3D, type Stage } from './core';
 import { Tesseract } from './tesseract';
 
-const U = 0.068; // one tetromino cell
-const GAP = 0.0065; // inset on faces that border another piece (where the light leaks through)
+const U = 0.08; // one block
+const GAP = 0.007; // groove between pieces
+const BEV = 0.0015; // tiny: cells of one piece merge into one shape, so the pieces (not the cells) read
 const TONES = [
-  new THREE.MeshStandardMaterial({ color: '#56616e', metalness: 0.55, roughness: 0.32 }),
-  new THREE.MeshStandardMaterial({ color: '#333b45', metalness: 0.5, roughness: 0.4 }),
-  new THREE.MeshStandardMaterial({ color: '#77828f', metalness: 0.6, roughness: 0.3 }),
+  new THREE.MeshStandardMaterial({ color: '#4c5663', metalness: 0.5, roughness: 0.4 }),
+  new THREE.MeshStandardMaterial({ color: '#3e4752', metalness: 0.5, roughness: 0.42 }),
+  new THREE.MeshStandardMaterial({ color: '#58626e', metalness: 0.52, roughness: 0.38 }),
 ];
-/** Perimeter of a 4x4 layer, clockwise from the back-left corner. */
-const RING: [number, number][] = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3], [2, 3], [1, 3], [0, 3], [0, 2], [0, 1]];
-const LAYER_OFFSET = [0, 2, 1];
+/** Footing: four L pieces in a pinwheel tile the 4x4 layer. */
+const FOOTING: [number, number][][] = [
+  [[0, 0], [1, 0], [2, 0], [2, 1]], [[3, 0], [3, 1], [3, 2], [2, 2]],
+  [[3, 3], [2, 3], [1, 3], [1, 2]], [[0, 3], [0, 2], [0, 1], [1, 1]],
+];
+/** The 3x3 ring round the chamber, clockwise; each ring layer is two L pieces, staggered between layers. */
+const RING3: [number, number][] = [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]];
 
 type Phase = 'sealed' | 'unseal' | 'charge' | 'hold' | 'reseal';
-interface Piece { g: THREE.Group; out: THREE.Vector3 }
+type Cell = [number, number, number]; // i, layer, j
 
 export class Sandbox extends Tower3D {
   private branch: 'none' | 'cluster' | 'remote';
   private seamMat: THREE.MeshStandardMaterial;
   private floorMat: THREE.MeshStandardMaterial;
-  private topPieces: Piece[] = [];
-  private lids: { g: THREE.Group; lift: THREE.Vector3; slide: THREE.Vector3 }[] = [];
+  private body = new THREE.Group();
+  private topPieces: { g: THREE.Group; out: THREE.Vector3 }[] = [];
+  private lids: { g: THREE.Group; slide: THREE.Vector3 }[] = [];
   private coreG = new THREE.Group();
   private core: Tesseract;
   private coreY0 = 0;
   private coreY1 = 0;
-  private pods: Tesseract[] = [];
-  private podMats: THREE.MeshStandardMaterial[] = [];
-  private podLids: THREE.Group[] = [];
-  private podCenters: THREE.Object3D[] = [];
+  private pods: { lid: THREE.Group; mini: Tesseract; at: THREE.Object3D; mat: THREE.MeshStandardMaterial }[] = [];
+  private podsEmpty = false;
+  private refill = 1;
+  private clamps: { g: THREE.Group; home: THREE.Vector3; shut: THREE.Vector3 }[] = [];
+  private clampP = 0;
+  private regrow = 1;
   private padMats: THREE.MeshStandardMaterial[] = [];
-  private relayTip = new THREE.Object3D();
-  private beam: THREE.Mesh | null = null;
   private ritual: Phase = 'sealed';
   private pt = 0;
   private lidP = 0;
@@ -63,199 +76,203 @@ export class Sandbox extends Tower3D {
   private liftP = 0;
   private spin = 0.6;
   private recoil = 0;
-  private shots: { m: Tesseract; from: THREE.Vector3; to: THREE.Vector3; off: THREE.Vector3; t: number; T: number; main: boolean }[] = [];
-  private beamT = 0;
-  private aim = new THREE.Vector3();
-  private body = new THREE.Group();
+  private shots: { g: THREE.Object3D; m: Tesseract | null; from: THREE.Vector3; to: THREE.Vector3; off: THREE.Vector3; t: number; T: number; main: boolean; arc: number }[] = [];
+  private top = 0;
 
   constructor(readonly stage: Exclude<Stage, 'mk3'>) {
     super();
     const col = ROLE.area, r = this.root;
     const T = stage === 'mk1' ? 1 : 2;
     this.branch = stage.startsWith('cluster') ? 'cluster' : stage.startsWith('remote') ? 'remote' : 'none';
-    this.seamMat = this.addGlow(col, 0.35, 1.2);
+    this.seamMat = this.addGlow(col, 0.5, 1.4);
     this.floorMat = this.addGlow(col, 0.4, 1.6);
     const inlay = this.addGlow(col, 0.3, 1.0);
-    this.base(col, T === 1 ? 0.5 : 0.65, T === 1 ? 0.28 : 0.36);
+    this.base(col, T === 1 ? 0.5 : 0.68, T === 1 ? 0.3 : this.branch === 'cluster' ? 0.44 : 0.38);
     this.range = this.branch === 'remote' ? 5.5 : 4.5;
     r.add(this.body);
     const b = this.body;
 
     /* ------------------------------------------------------------- plinth */
     let y = 0;
-    if (T === 2) {
-      at(box(0.5, 0.03, 0.5, GEN.gunmetalDark, 0.008), 0, 0, 0, b);
-      this.rimSquare(0.5, 0.03, GEN.trim);
-      y = 0.03;
+    if (T === 2) { // Mk II: a heavy plinth (wider under the Cluster's shoulders)
+      const w = this.branch === 'cluster' ? 0.62 : 0.46;
+      at(box(w, 0.035, 0.46, GEN.gunmetalDark, 0.01), 0, 0, 0, b);
+      this.rimRect(w, 0.46, 0.035, GEN.trim);
+      joint(at(box(w + 0.003, 0.005, 0.463, inlay, 0.002), 0, 0.012, 0, b)); // inlaid light
+      y = 0.035;
     }
-    at(box(0.34, 0.035, 0.34, GEN.gunmetal, 0.008), 0, y, 0, b);
-    this.rimSquare(0.34, y + 0.035, GEN.trim);
-    joint(at(box(0.343, 0.005, 0.343, inlay, 0.002), 0, y + 0.012, 0, b)); // inlaid light
-    y += 0.035;
-    const floor = y;
-    joint(at(box(2 * U - 0.01, 0.003, 2 * U - 0.01, this.floorMat, 0.001), 0, floor, 0, b)); // chamber floor glows
+    at(box(0.36, 0.02, 0.36, GEN.gunmetal, 0.006), 0, y, 0, b); // Mk I's base slab
+    this.rimRect(0.36, 0.36, y + 0.02, GEN.trim);
+    y += 0.02;
+    const y0 = y;
+    const layers = T === 1 ? 2 : 3; // footing + ring layers
+    this.top = y0 + layers * U;
 
-    /* ------------------------------------------------------ tetromino walls */
-    const owner = new Map<string, number>();
-    const pieces: [number, number, number][][] = [];
-    for (let L = 0; L < 3; L++) {
-      for (let p = 0; p < 3; p++) {
-        const cells: [number, number, number][] = [];
-        for (let k = 0; k < 4; k++) { const [i, j] = RING[(LAYER_OFFSET[L] + p * 4 + k) % 12]; cells.push([i, L, j]); }
-        pieces.push(cells);
-      }
-    }
-    // lid: one O piece at Mk I, two dominoes from Mk II
-    const lidCells: [number, number, number][] = [[1, 2, 1], [2, 2, 1], [1, 2, 2], [2, 2, 2]];
-    if (T === 1) pieces.push(lidCells);
-    else { pieces.push([lidCells[0], lidCells[2]]); pieces.push([lidCells[1], lidCells[3]]); }
-    pieces.forEach((cells, id) => cells.forEach(([i, L, j]) => owner.set(`${i},${L},${j}`, id)));
-    // light behind the walls, seen only through the seams between pieces
-    for (const [sx, sz, w, d] of [[0, -1, 4, 0], [0, 1, 4, 0], [-1, 0, 0, 4], [1, 0, 0, 4]] as const) {
-      joint(at(box(w ? w * U - 0.01 : 0.004, 3 * U - 0.006, d ? d * U - 0.01 : 0.004, this.seamMat, 0.001), sx * 1.5 * U, floor + 0.003, sz * 1.5 * U, b));
-    }
-    const nLid = T === 1 ? 1 : 2;
-    pieces.forEach((cells, id) => {
-      const g = at(new THREE.Group(), 0, 0, 0, b);
-      const tone = TONES[id % 3];
-      for (const [i, L, j] of cells) {
-        const same = (di: number, dl: number, dj: number) => owner.get(`${i + di},${L + dl},${j + dj}`) === id;
-        const ix0 = same(-1, 0, 0) ? 0 : GAP, ix1 = same(1, 0, 0) ? 0 : GAP;
-        const iz0 = same(0, 0, -1) ? 0 : GAP, iz1 = same(0, 0, 1) ? 0 : GAP;
-        const iy0 = same(0, -1, 0) ? 0 : GAP * 0.5, iy1 = same(0, 1, 0) ? 0 : GAP * 0.5;
-        const cx = (i - 1.5) * U + (ix0 - ix1) / 2, cz = (j - 1.5) * U + (iz0 - iz1) / 2;
-        // tiny bevel so cells of one piece merge into one shape; the gaps between pieces carry the light
-        at(box(U - ix0 - ix1, U - iy0 - iy1, U - iz0 - iz1, tone, 0.0012), cx, floor + L * U + iy0, cz, g);
-      }
-      const c = cells.reduce((a, [i, , j]) => a.add(new THREE.Vector3((i - 1.5) * U, 0, (j - 1.5) * U)), new THREE.Vector3()).multiplyScalar(1 / cells.length);
-      const isLid = id >= pieces.length - nLid;
-      // the lid lifts clear of the top layer first, then slides aside (back at Mk I; the two halves part at Mk II)
-      if (isLid) this.lids.push({ g, lift: new THREE.Vector3(0, U + 0.004, 0), slide: T === 1 ? new THREE.Vector3(0, 0, -U * 2.05) : new THREE.Vector3(Math.sign(c.x) * U * 1.05, 0, 0) });
-      else if (cells[0][1] === 2) this.topPieces.push({ g, out: c.setY(0).normalize().multiplyScalar(0.03) });
-    });
-    const top = floor + 3 * U;
-
-    /* --------------------------------------------------------------- core */
-    this.coreY0 = floor + U;
-    this.coreY1 = top + 0.075;
-    at(this.coreG, 0, this.coreY0, 0, b);
-    this.core = new Tesseract(col, T === 1 ? 0.07 : 0.05, T === 1 ? 3 : 4);
-    this.coreG.add(this.core.group);
-
-    /* ----------------------------------------------------------- pillars */
-    if (T === 2) {
-      const P = 0.06, PR = 0.205;
-      const ptop = floor - 0.034 + 4 * P;
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        for (let k = 0; k < 4; k++) at(box(P - 0.002, P - 0.002, P - 0.002, TONES[(k + (sx > 0 ? 1 : 0)) % 3], 0.004), sx * PR, floor - 0.035 + 0.001 + k * P, sz * PR, b);
-        // seams of light on the two outer faces
-        joint(at(box(0.004, 4 * P - 0.02, 0.012, this.seamMat, 0.0015), sx * (PR + P / 2 - 0.0005), floor - 0.025, sz * PR, b));
-        joint(at(box(0.012, 4 * P - 0.02, 0.004, this.seamMat, 0.0015), sx * PR, floor - 0.025, sz * (PR + P / 2 - 0.0005), b));
-        // brace to the vault corner
-        const br = joint(at(box(0.07, 0.022, 0.026, GEN.armor, 0.004), sx * (PR - 0.045), floor + 1.4 * U, sz * (PR - 0.045), b));
-        br.rotation.y = Math.atan2(-sz, sx); // long axis along the diagonal
-        if (this.branch === 'cluster') this.outrigger(sx, sz, PR, P, ptop, top, col);
-        if (this.branch === 'remote') this.mastExtension(sx, sz, PR, P, ptop);
-      }
-      if (this.branch === 'remote') this.crown(PR, ptop, col);
-    }
-  }
-
-  /**
-   * Cluster I: an outrigger arm (a horizontal I-piece) cantilevers out from each pillar's
-   * top cell, knee-braced, carrying a containment pod with a mini cube that becomes a
-   * bomblet. The tower spreads wide instead of tall. (Cluster II stacks a second pod.)
-   */
-  private outrigger(sx: number, sz: number, PR: number, P: number, ptop: number, top: number, col: THREE.Color): void {
-    const b = this.body, c = 0.05, along = new THREE.Vector3(sx, 0, sz).normalize();
-    const g = at(new THREE.Group(), sx * PR, 0, sz * PR, b);
-    g.rotation.y = Math.atan2(sx, sz); // local +Z points out along the diagonal
-    const armY = ptop - P + 0.008;
-    for (let k = 0; k < 2; k++) (k === 0 ? joint : <T>(o: T) => o)(at(box(c - 0.002, c - 0.002, c - 0.002, TONES[(k + 2) % 3], 0.004), 0, armY, P / 2 * Math.SQRT2 - 0.012 + c / 2 + k * c, g)); // the first cell sockets into the pillar
-    joint(at(box(0.004, 0.006, 2 * c - 0.01, this.seamMat, 0.0015), 0, armY + c - 0.004, P / 2 * Math.SQRT2 - 0.012 + c, g)); // seam along the arm's top
-    const podZ = P / 2 * Math.SQRT2 - 0.012 + 2 * c + 0.045;
-    const S = 0.096, podY = armY - 0.022;
-    const pod = at(new THREE.Group(), 0, podY, podZ, g);
-    at(box(S, 0.012, S, GEN.armor, 0.004), 0, 0, 0, pod);
-    for (const ax of [-1, 1]) for (const az of [-1, 1]) joint(at(box(0.015, S - 0.022, 0.015, GEN.trim, 0.003), ax * (S / 2 - 0.0075), 0.012, az * (S / 2 - 0.0075), pod));
-    const pm = this.addGlow(col, 0.45, 1.6);
-    this.podMats.push(pm);
-    joint(at(box(S - 0.026, 0.003, S - 0.026, pm, 0.001), 0, 0.0115, 0, pod)); // pod floor glows
-    const lid = at(new THREE.Group(), 0, S - 0.01, 0, pod);
-    at(box(S, 0.01, S, GEN.armor, 0.004), 0, 0, 0, lid);
-    joint(at(box(S - 0.03, 0.003, S - 0.03, GEN.trim, 0.001), 0, 0.009, 0, lid));
-    this.podLids.push(lid);
-    const mini = at(new THREE.Group(), 0, S / 2, 0, pod);
-    const m = new Tesseract(col, 0.028, 3, 1.3);
-    mini.add(m.group);
-    this.pods.push(m);
-    this.podCenters.push(mini);
-    // knee brace from the pillar's second cell up under the pod
-    g.add(joint(strut(new THREE.Vector3(0, ptop - 3 * P + 0.02, P / 2 * Math.SQRT2 - 0.01), new THREE.Vector3(0, podY + 0.004, podZ - S / 2 + 0.01), 0.008, GEN.armor)));
-    // lit feed rail from the vault's top corner out to the pod
-    const a = new THREE.Vector3(Math.sign(sx) * 1.6 * U, top - 0.012, Math.sign(sz) * 1.6 * U);
-    const e = new THREE.Vector3(sx * PR, 0, sz * PR).addScaledVector(along, podZ - S / 2).setY(podY + S * 0.55);
-    b.add(joint(strut(a, e, 0.005, pm)));
-    b.add(joint(strut(a, e, 0.0085, MAT.glass)));
-  }
-
-  /** Remote I: every pillar telescopes up three narrower cells (height = range), with a lit conduit. */
-  private mastExtension(sx: number, sz: number, PR: number, P: number, ptop: number): void {
-    const b = this.body, Q = P * 0.82;
-    joint(at(box(P + 0.006, 0.01, P + 0.006, GEN.trim, 0.003), sx * PR, ptop - 0.004, sz * PR, b)); // telescoping collar
-    for (let k = 0; k < 3; k++) at(box(Q - 0.002, Q - 0.002, Q - 0.002, TONES[(k + (sz > 0 ? 2 : 0)) % 3], 0.004), sx * PR, ptop + 0.006 + k * Q, sz * PR, b);
-    joint(at(box(0.004, 3 * Q - 0.014, 0.01, this.seamMat, 0.0015), sx * (PR + Q / 2 - 0.0005), ptop + 0.012, sz * PR, b));
-    joint(at(box(0.01, 3 * Q - 0.014, 0.004, this.seamMat, 0.0015), sx * PR, ptop + 0.012, sz * (PR + Q / 2 - 0.0005), b));
-  }
-
-  /**
-   * Remote I crown: four beams of tetromino cells tie the pillar tops into a square frame;
-   * an arm from each beam's middle ends in an emitter pad, and the four pads hold the
-   * tesseract up here in the open, moved out of the vault: from up high it locks on and
-   * beams the containment cage onto the target. (Remote II turns the frame into a lattice
-   * carrying a dish around it.)
-   */
-  private crown(PR: number, ptop: number, col: THREE.Color): void {
-    const b = this.body, Q = 0.06 * 0.82;
-    const y = ptop + 0.006 + 3 * Q;
-    const span = 2 * PR - Q, cell = span / 6, h = 0.036;
-    for (let side = 0; side < 4; side++) {
-      const g = at(new THREE.Group(), 0, y, 0, b);
-      g.rotation.y = (side * Math.PI) / 2;
-      for (let piece = 0; piece < 2; piece++) {
-        const tone = TONES[(side + piece) % 3];
-        for (let k = 0; k < 3; k++) {
-          const i = piece * 3 + k;
-          const i0 = k === 0 ? 0.004 : 0, i1 = k === 2 ? 0.004 : 0; // gaps only between pieces
-          at(box(cell - i0 - i1, h, h, tone, 0.0012), -span / 2 + (i + 0.5) * cell + (i0 - i1) / 2, 0, PR, g);
+    /* -------------------------------------------------------- the golem */
+    // footing: 4x4, solid
+    FOOTING.forEach((p, k) => this.piece(p.map(([i, j]) => [i, 0, j] as Cell), -1.5 * U, y0, -1.5 * U, TONES[k % 3]));
+    joint(at(box(4 * U - 0.014, U - 0.012, 4 * U - 0.014, this.seamMat, 0.002), 0, y0 + 0.006, 0, b)); // glow inside, seen only in the grooves
+    // ring layers round the chamber
+    for (let L = 1; L < layers; L++) {
+      const off = L === 1 ? 0 : 2;
+      for (let p = 0; p < 2; p++) {
+        const cells = [0, 1, 2, 3].map((k) => { const [i, j] = RING3[(off + p * 4 + k) % 8]; return [i, L, j] as Cell; });
+        const g = this.piece(cells, -U, y0, -U, TONES[(L + p) % 3]);
+        if (L === layers - 1) {
+          const c = cells.reduce((a, [i, , j]) => a.add(new THREE.Vector3((i - 1) * U, 0, (j - 1) * U)), new THREE.Vector3()).multiplyScalar(0.25);
+          this.topPieces.push({ g, out: c.setY(0).normalize().multiplyScalar(0.022) });
         }
       }
-      joint(at(box(span - 0.01, h - 0.008, 0.004, this.seamMat, 0.001), 0, 0.004, PR, g)); // light behind the beam's seams
-      // arm in from the beam's middle to an emitter pad facing the tesseract
-      const armL = PR - h / 2 - 0.075;
-      joint(at(box(0.024, 0.02, armL, GEN.armor, 0.004), 0, 0.008, PR - h / 2 - armL / 2, g));
-      joint(at(box(0.03, 0.03, 0.01, GEN.trim, 0.003), 0, 0.003, 0.075, g));
-      const pad = this.addGlow(col, 0.4, 2.0);
-      this.padMats.push(pad);
-      joint(at(box(0.02, 0.02, 0.004, pad, 0.0015), 0, 0.008, 0.0695, g));
+      // glow walls along the ring's midline (inside the blocks, seen only through the grooves)
+      for (const [sx, sz, w, d] of [[0, -1, 2, 0], [0, 1, 2, 0], [-1, 0, 0, 2], [1, 0, 0, 2]] as const) {
+        joint(at(box(w ? w * U + 0.004 : 0.004, U - 0.012, d ? d * U + 0.004 : 0.004, this.seamMat, 0.001), sx * U, y0 + L * U + 0.006, sz * U, b));
+      }
     }
-    // corner caps where the beams meet the pillars
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) at(box(Q + 0.004, h + 0.008, Q + 0.004, GEN.armor, 0.005), sx * PR, y - 0.004, sz * PR, b);
-    // the tesseract leaves the vault and is held in the crown
-    this.coreY0 = this.coreY1 = y + 0.018;
-    this.coreG.position.set(0, this.coreY0, 0);
-    at(this.relayTip, 0, 0, 0, this.coreG);
-    const bg = new THREE.CylinderGeometry(0.006, 0.006, 1, 6); bg.translate(0, 0.5, 0);
-    this.beam = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-    this.beam.visible = false;
-    this.root.add(this.beam);
+    // the chamber floor glows; the capstone sits flush in the top of the chamber
+    joint(at(box(U - 0.012, 0.003, U - 0.012, this.floorMat, 0.001), 0, y0 + U, 0, b));
+    const lidH = U * 0.45, lidY = this.top - lidH;
+    if (T === 1) {
+      const g = at(new THREE.Group(), 0, 0, 0, b);
+      at(box(U - GAP * 2, lidH, U - GAP * 2, TONES[2], BEV), 0, lidY, 0, g);
+      this.lids.push({ g, slide: new THREE.Vector3(0, 0, -U) });
+    } else {
+      for (const sx of [-1, 1]) {
+        const g = at(new THREE.Group(), 0, 0, 0, b);
+        at(box(U / 2 - GAP * 1.5, lidH, U - GAP * 2, TONES[sx > 0 ? 2 : 0], BEV * 0.8), sx * U / 4, lidY, 0, g);
+        this.lids.push({ g, slide: new THREE.Vector3(sx * U * 0.78, 0, 0) });
+      }
+    }
+
+    /* --------------------------------------------------- straps (Mk II+) */
+    if (T === 2) {
+      for (let L = 1; L < layers; L++) this.strap(3 * U, 3 * U, y0 + L * U + U * 0.5);
+      // angle-iron brackets down the footing's corners
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        joint(at(box(0.026, U - 0.012, 0.007, GEN.trim, 0.002), sx * (2 * U - 0.013), y0 + 0.006, sz * (2 * U + 0.002), b));
+        joint(at(box(0.007, U - 0.012, 0.026, GEN.trim, 0.002), sx * (2 * U + 0.002), y0 + 0.006, sz * (2 * U - 0.013), b));
+      }
+    }
+
+    /* ---------------------------------------------------------- the core */
+    const chamber = T === 1 ? 1 : 2;
+    this.coreY0 = y0 + U + (chamber * U) / 2 - 0.004;
+    this.coreY1 = this.top + 0.07;
+    at(this.coreG, 0, this.coreY0, 0, b);
+    this.core = new Tesseract(col, T === 1 ? 0.05 : 0.04, T === 1 ? 3 : 4);
+    this.coreG.add(this.core.group);
+
+    if (this.branch === 'cluster') this.shoulders(y0, col);
+    if (this.branch === 'remote') this.column(y0, col);
   }
 
-  /** Thin machined rim around the top edge of a square slab. */
-  private rimSquare(w: number, yTop: number, mat: THREE.Material): void {
-    for (const [x, z, rw, rd] of [[0, w / 2 - 0.005, w - 0.01, 0.008], [0, -w / 2 + 0.005, w - 0.01, 0.008], [w / 2 - 0.005, 0, 0.008, w - 0.01], [-w / 2 + 0.005, 0, 0.008, w - 0.01]]) {
+  /** One tetromino piece: cells of one piece merge (no groove between them); grooves only between pieces. */
+  private piece(cells: Cell[], ox: number, oy: number, oz: number, tone: THREE.Material, s = U, parent: THREE.Object3D = this.body): THREE.Group {
+    const g = at(new THREE.Group(), 0, 0, 0, parent);
+    const key = (i: number, L: number, j: number) => `${i},${L},${j}`;
+    const own = new Set(cells.map(([i, L, j]) => key(i, L, j)));
+    for (const [i, L, j] of cells) {
+      const same = (di: number, dl: number, dj: number) => own.has(key(i + di, L + dl, j + dj));
+      const ix0 = same(-1, 0, 0) ? 0 : GAP / 2, ix1 = same(1, 0, 0) ? 0 : GAP / 2;
+      const iz0 = same(0, 0, -1) ? 0 : GAP / 2, iz1 = same(0, 0, 1) ? 0 : GAP / 2;
+      const iy0 = same(0, -1, 0) ? 0 : GAP / 2, iy1 = same(0, 1, 0) ? 0 : GAP / 2;
+      const cx = ox + i * s + (ix0 - ix1) / 2, cz = oz + j * s + (iz0 - iz1) / 2;
+      at(box(s - ix0 - ix1, s - iy0 - iy1, s - iz0 - iz1, tone, BEV), cx, oy + L * s + iy0, cz, g);
+    }
+    return g;
+  }
+
+  /** A steel strap round a w x d block at height y, bolted at the corners. */
+  private strap(w: number, d: number, y: number, cx = 0, parent: THREE.Object3D = this.body): void {
+    const h = 0.014, t = 0.006;
+    for (const [x, z, sw, sd] of [[0, d / 2 + t / 2, w + 2 * t, t], [0, -d / 2 - t / 2, w + 2 * t, t], [w / 2 + t / 2, 0, t, d], [-w / 2 - t / 2, 0, t, d]]) {
+      joint(at(box(sw, h, sd, GEN.trim, 0.002), cx + x, y - h / 2, z, parent));
+    }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const bolt = joint(at(cyl(0.006, 0.004, MAT.heavy, 6), cx + sx * (w / 2 + t), y, sz * (d / 2 + t), parent));
+      bolt.rotation.z = Math.PI / 2;
+    }
+  }
+
+  /** Thin machined rim round the top edge of a slab. */
+  private rimRect(w: number, d: number, yTop: number, mat: THREE.Material): void {
+    for (const [x, z, rw, rd] of [[0, d / 2 - 0.005, w - 0.01, 0.008], [0, -d / 2 + 0.005, w - 0.01, 0.008], [w / 2 - 0.005, 0, 0.008, d - 0.01], [-w / 2 + 0.005, 0, 0.008, d - 0.01]]) {
       joint(at(box(rw, 0.004, rd, mat, 0.0015), x, yTop - 0.001, z, this.body));
     }
+  }
+
+  /**
+   * Cluster I: a shoulder stack leans on each side of the body. A domino beside the footing, a
+   * domino stepped in onto the footing's ledge, then two magazine pods, each with a mini cube that
+   * launches as a bomblet. Strapped round and clamped to the body. (Hive adds a second row of pods.)
+   */
+  private shoulders(y0: number, col: THREE.Color): void {
+    const b = this.body;
+    for (const sx of [-1, 1]) {
+      // layer 0 beside the footing (x 2U..3U), layer 1 stepped in over the footing's ledge (x 1.5U..2.5U)
+      this.piece([[0, 0, 0], [0, 0, 1]], sx * 2.5 * U, y0, -0.5 * U, TONES[sx > 0 ? 1 : 2]);
+      this.piece([[0, 1, 0], [0, 1, 1]], sx * 2 * U, y0, -0.5 * U, TONES[sx > 0 ? 0 : 1]);
+      joint(at(box(0.004, 2 * U - 0.012, 2 * U - 0.014, this.seamMat, 0.001), sx * 2.5 * U, y0 + 0.006, 0, b));
+      this.strap(U, 2 * U, y0 + 1.5 * U, sx * 2 * U);
+      // magazine pods on top (layer 2)
+      for (const sz of [-1, 1]) {
+        const pg = at(new THREE.Group(), sx * 2 * U, y0 + 2 * U, sz * 0.5 * U, b);
+        const S = U - GAP;
+        at(box(S, 0.012, S, GEN.armor, 0.004), 0, GAP / 2, 0, pg);
+        for (const ax of [-1, 1]) for (const az of [-1, 1]) joint(at(box(0.016, S - 0.024, 0.016, GEN.trim, 0.003), ax * (S / 2 - 0.008), 0.012 + GAP / 2, az * (S / 2 - 0.008), pg));
+        const pm = this.addGlow(col, 0.45, 1.6);
+        joint(at(box(S - 0.03, 0.003, S - 0.03, pm, 0.001), 0, 0.012 + GAP / 2, 0, pg));
+        const lid = at(new THREE.Group(), 0, S - 0.012 + GAP / 2, 0, pg);
+        at(box(S, 0.012, S, GEN.armor, 0.004), 0, 0, 0, lid);
+        joint(at(box(S - 0.034, 0.003, S - 0.034, GEN.trim, 0.001), 0, 0.011, 0, lid));
+        const atG = at(new THREE.Group(), 0, S / 2, 0, pg);
+        const mini = new Tesseract(col, 0.024, 3, 1.3);
+        atG.add(mini.group);
+        this.pods.push({ lid, mini, at: atG, mat: pm });
+      }
+      // a heavy clamp plate ties the shoulder to the body across the top
+      joint(at(box(0.05, 0.012, 1.2 * U, GEN.trim, 0.003), sx * 1.5 * U, y0 + 3 * U - 0.002, 0, b));
+      for (const sz of [-1, 1]) joint(at(cyl(0.007, 0.005, MAT.heavy, 6), sx * 1.5 * U, y0 + 3 * U + 0.009, sz * 0.45 * U, b));
+    }
+  }
+
+  /**
+   * Remote I: a strapped 2x2 column rises from the sealed body (two layers of dominoes, crossed),
+   * topped by a cradle: four posts round the tesseract, each carrying a small block that closes
+   * in to seal the charge into a cell.
+   */
+  private column(y0: number, col: THREE.Color): void {
+    const b = this.body;
+    const cy = this.top;
+    this.piece([[0, 0, 0], [1, 0, 0]], -0.5 * U, cy, -0.5 * U, TONES[1]);
+    this.piece([[0, 0, 1], [1, 0, 1]], -0.5 * U, cy, -0.5 * U, TONES[2]);
+    this.piece([[0, 1, 0], [0, 1, 1]], -0.5 * U, cy, -0.5 * U, TONES[0]);
+    this.piece([[1, 1, 0], [1, 1, 1]], -0.5 * U, cy, -0.5 * U, TONES[1]);
+    joint(at(box(2 * U - 0.014, 2 * U - 0.012, 0.004, this.seamMat, 0.001), 0, cy + 0.006, 0, b));
+    joint(at(box(0.004, 2 * U - 0.012, 2 * U - 0.014, this.seamMat, 0.001), 0, cy + 0.006, 0, b));
+    this.strap(2 * U, 2 * U, cy + 0.5 * U);
+    this.strap(2 * U, 2 * U, cy + 1.5 * U);
+    const ct = cy + 2 * U;
+    // cradle: four posts, each a stack of two small blocks, with a lit pad facing the middle
+    const q = 0.032, pr = U - q / 2 - 0.004;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      at(box(q, q - 0.002, q, TONES[(sx + sz + 4) % 3], 0.004), sx * pr, ct, sz * pr, b);
+      at(box(q, q - 0.002, q, TONES[(sx + 3) % 3], 0.004), sx * pr, ct + q, sz * pr, b);
+      const pad = this.addGlow(col, 0.4, 1.8);
+      this.padMats.push(pad);
+      const p = joint(at(box(0.014, 0.014, 0.003, pad, 0.001), sx * (pr - q / 2) , ct + q * 1.5 - 0.007, sz * pr, b));
+      p.rotation.y = Math.PI / 2;
+      // the clamp block that rides on top and closes in round the charge
+      const home = new THREE.Vector3(sx * pr, ct + 2 * q, sz * pr);
+      const shut = new THREE.Vector3(sx * q / 2, ct + 2 * q, sz * q / 2);
+      const g = at(new THREE.Group(), home.x, home.y, home.z, b);
+      at(box(q - GAP, q - GAP, q - GAP, TONES[2], 0.004), 0, 0, 0, g);
+      this.clamps.push({ g, home, shut });
+    }
+    // the tesseract leaves the vault and sits in the cradle, up in the open
+    this.coreY0 = this.coreY1 = ct + 2 * q + q / 2;
+    this.coreG.position.set(0, this.coreY0, 0);
+    this.core.group.scale.setScalar(0.8);
+    void y0;
   }
 
   private go(p: Phase): void { this.ritual = p; this.pt = 0; }
@@ -277,41 +294,50 @@ export class Sandbox extends Tower3D {
     if (this.branch === 'remote') this.animateRemote(dt, target);
     else this.animateRitual(dt, target);
 
-    // pieces follow the ritual: lid first, then the top layer shifts out, then the core lifts
-    for (const l of this.lids) l.g.position.copy(l.lift).multiplyScalar(ease(this.lidP * 2)).addScaledVector(l.slide, ease(this.lidP * 2 - 1));
+    // the pieces follow the ritual: capstone lifts and slides, the top ring shifts out, the core lifts
+    for (const l of this.lids) l.g.position.set(0, U * 0.5 * ease(this.lidP * 2), 0).addScaledVector(l.slide, ease(this.lidP * 2 - 1));
     for (const p of this.topPieces) p.g.position.copy(p.out).multiplyScalar(ease(this.slideP));
     this.coreG.position.y = this.coreY0 + (this.coreY1 - this.coreY0) * ease(this.liftP);
-    this.recoil = Math.max(0, this.recoil - dt * 3);
-    this.body.position.y = -0.012 * Math.sin(Math.min(1, this.recoil) * Math.PI);
+    // a heavy settle after each shot
+    this.recoil = Math.max(0, this.recoil - dt * 2.5);
+    this.body.position.y = -0.01 * Math.sin(Math.min(1, this.recoil) * Math.PI);
 
-    // the core turns through 4D; it spins up while charging
     this.core.xw += dt * this.spin;
     this.core.zw += dt * this.spin * 0.62;
     this.core.tumble += dt * 0.35;
     this.core.update();
     this.core.setOpacity(0.65 + 0.35 * this.alert);
-    for (const l of this.podLids) l.position.y = 0.086 + 0.035 * ease(this.lidP * 2);
-    for (const p of this.pods) { p.tumble += dt * (0.8 + this.liftP * 3); p.update(); p.group.visible = !this.podsEmpty; }
-    for (const m of this.podMats) m.emissiveIntensity += this.liftP * 0.8;
 
-    // charges in flight (the main one homes; bomblets keep their spread round it)
+    // Cluster: pod lids lift with the capstone; mini cubes spin up, launch, and regrow after the reseal
+    this.refill = Math.min(1, this.refill + dt / 0.8);
+    for (const p of this.pods) {
+      p.lid.position.y = U - GAP - 0.012 + GAP / 2 + 0.03 * ease(this.lidP * 2);
+      p.mini.tumble += dt * (0.8 + this.liftP * 3);
+      p.mini.group.scale.setScalar(this.podsEmpty ? 0.001 : ease(this.refill));
+      p.mini.update();
+      p.mat.emissiveIntensity += this.liftP * 0.8;
+    }
+
+    // charges in flight: the main one (and Remote's cell) homes onto the target; bomblets keep their spread
     for (const sh of this.shots) {
       sh.t += dt;
-      if (target) sh.to.lerp(target, Math.min(1, dt * 4));
+      if (target) sh.to.lerp(target, Math.min(1, dt * 6));
       const u = Math.min(1, sh.t / sh.T);
       const p = sh.from.clone().lerp(sh.to.clone().add(sh.off), u);
-      p.y += Math.sin(u * Math.PI) * (0.5 + sh.from.distanceTo(sh.to) * 0.12);
-      sh.m.group.position.copy(this.root.worldToLocal(p));
-      sh.m.xw += dt * 6; sh.m.zw += dt * 4; sh.m.tumble += dt * 3; sh.m.update();
+      p.y += Math.sin(u * Math.PI) * sh.arc;
+      sh.g.position.copy(this.root.worldToLocal(p));
+      if (sh.m) { sh.m.xw += dt * 6; sh.m.zw += dt * 4; sh.m.tumble += dt * 3; sh.m.update(); }
+      if (!sh.m) sh.g.rotation.y += dt * 3;
       if (u >= 1) {
-        this.root.remove(sh.m.group); sh.m.dispose();
-        if (sh.main) this.onFire?.({ from: sh.from, to: sh.to.clone(), kind: 'isolate', color: ROLE.area, tier: this.stage === 'mk1' ? 1 : 2, bomblets: this.branch === 'cluster' ? 4 : 0 });
+        this.root.remove(sh.g);
+        sh.m?.dispose();
+        if (sh.main) this.onFire?.({ from: sh.from, to: sh.to.clone(), kind: 'isolate', color: ROLE.area, tier: this.stage === 'mk1' ? 1 : 2, bomblets: this.branch === 'cluster' ? this.pods.length : 0 });
       }
     }
     this.shots = this.shots.filter((sh) => sh.t < sh.T);
   }
 
-  /** Cell, Vault, Cluster: unseal in stages, charge, launch, reseal. */
+  /** Mk I, Mk II, Cluster: unseal in stages, charge, launch, reseal. */
   private animateRitual(dt: number, target: THREE.Vector3 | null): void {
     const k = (rate: number) => Math.min(1, dt * rate);
     switch (this.ritual) {
@@ -321,17 +347,14 @@ export class Sandbox extends Tower3D {
         if (target && this.cooldown <= 0) this.go('unseal');
         break;
       case 'unseal':
-        this.lidP = Math.min(1, this.pt / 0.28);
-        this.slideP = Math.min(1, Math.max(0, (this.pt - 0.18) / 0.25));
-        if (this.pt >= 0.45) this.go('charge');
+        this.lidP = Math.min(1, this.pt / 0.32);
+        this.slideP = Math.min(1, Math.max(0, (this.pt - 0.2) / 0.28));
+        if (this.pt >= 0.5) this.go('charge');
         break;
       case 'charge':
         this.liftP = Math.min(1, this.pt / 0.4);
         this.spin += (5 - this.spin) * k(3);
-        if (this.pt >= 0.55) {
-          if (target) this.launch(target);
-          this.go('hold');
-        }
+        if (this.pt >= 0.55) { if (target) this.launch(target); this.go('hold'); }
         break;
       case 'hold':
         this.spin += (1.5 - this.spin) * k(3);
@@ -339,59 +362,57 @@ export class Sandbox extends Tower3D {
         break;
       case 'reseal':
         this.liftP = Math.max(0, 1 - this.pt / 0.25);
-        this.slideP = Math.max(0, 1 - Math.max(0, this.pt - 0.15) / 0.22);
-        this.lidP = Math.max(0, 1 - Math.max(0, this.pt - 0.25) / 0.25);
-        if (this.pt >= 0.55) { this.go('sealed'); this.podsEmpty = false; }
+        this.slideP = Math.max(0, 1 - Math.max(0, this.pt - 0.15) / 0.25);
+        this.lidP = Math.max(0, 1 - Math.max(0, this.pt - 0.28) / 0.3);
+        if (this.pt >= 0.6) { this.go('sealed'); this.podsEmpty = false; this.refill = 0; }
         break;
     }
   }
 
-  private podsEmpty = false;
   private launch(target: THREE.Vector3): void {
     const m = new Tesseract(ROLE.area, 0.03, this.stage === 'mk1' ? 3 : 4, 1.2);
     this.root.add(m.group);
     const from = this.coreG.getWorldPosition(new THREE.Vector3());
-    this.shots.push({ m, from, to: target.clone(), off: new THREE.Vector3(), t: 0, T: 0.85, main: true });
-    this.podCenters.forEach((c, i) => {
+    this.shots.push({ g: m.group, m, from, to: target.clone(), off: new THREE.Vector3(), t: 0, T: 0.85, main: true, arc: 0.5 + from.distanceTo(target) * 0.12 });
+    this.pods.forEach((p, i) => {
       const bm = new Tesseract(ROLE.area, 0.018, 3, 1.2);
       this.root.add(bm.group);
-      const a = (i / this.podCenters.length) * Math.PI * 2 + Math.PI / 4;
-      this.shots.push({ m: bm, from: c.getWorldPosition(new THREE.Vector3()), to: target.clone(), off: new THREE.Vector3(Math.sin(a) * 0.32, 0, Math.cos(a) * 0.32), t: 0, T: 0.95, main: false });
+      const a = (i / this.pods.length) * Math.PI * 2 + Math.PI / 4;
+      const pf = p.at.getWorldPosition(new THREE.Vector3());
+      this.shots.push({ g: bm.group, m: bm, from: pf, to: target.clone(), off: new THREE.Vector3(Math.sin(a) * 0.32, 0, Math.cos(a) * 0.32), t: 0, T: 0.95, main: false, arc: 0.55 + pf.distanceTo(target) * 0.12 });
     });
-    if (this.podCenters.length) this.podsEmpty = true;
+    if (this.pods.length) this.podsEmpty = true;
     this.cooldown = 2.2;
     this.recoil = 1;
-    this.flash = 0.25;
+    this.flash = 0.2;
   }
 
-  /** Remote: the vault stays sealed; the tesseract in the crown charges over the reload and beams the cage onto the target. */
+  /**
+   * Remote: the vault stays sealed. Over the reload the tesseract spins up and the pads charge; then
+   * the four clamp blocks close round it into a sealed cell, which homes onto its one target. New
+   * clamp blocks regrow on the posts.
+   */
   private animateRemote(dt: number, target: THREE.Vector3 | null): void {
     this.lidP = 0; this.slideP = 0; this.liftP = 0;
-    const charge = target ? 1 - Math.max(0, this.cooldown) / 2.2 : 0;
+    const charge = target ? 1 - Math.max(0, this.cooldown) / 2.6 : 0;
     this.spin += ((target ? 1 + charge * 3 : 0.6) - this.spin) * Math.min(1, dt * 2);
-    for (const m of this.padMats) m.emissiveIntensity += charge * 1.2;
-    if (!this.beam) return;
-    if (target) {
-      this.aim.copy(target);
-      if (this.cooldown <= 0) {
-        this.cooldown = 2.2;
-        this.beamT = 1;
-        this.flash = 0.2;
-        this.onFire?.({ from: this.relayTip.getWorldPosition(new THREE.Vector3()), to: target.clone(), kind: 'isolate', color: ROLE.area, tier: 2, bomblets: 0 });
-      }
-    }
-    // one slow pulse per shot: the beam fades out over about half a second
-    this.beamT = Math.max(0, this.beamT - dt * 2.2);
-    const bm = this.beam.material as THREE.MeshBasicMaterial;
-    bm.opacity = 0.7 * this.beamT;
-    this.beam.visible = this.beamT > 0.01;
-    if (this.beam.visible) {
-      const a = this.root.worldToLocal(this.relayTip.getWorldPosition(new THREE.Vector3()));
-      const b = this.root.worldToLocal(this.aim.clone());
-      const d = b.clone().sub(a);
-      this.beam.position.copy(a);
-      this.beam.scale.set(1 + (1 - this.beamT) * 1.5, d.length(), 1 + (1 - this.beamT) * 1.5);
-      this.beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    for (const m of this.padMats) m.emissiveIntensity += charge * 1.0;
+    this.regrow = Math.min(1, this.regrow + dt / 1.2);
+    const closing = !!target && this.cooldown <= 0 && this.regrow >= 1;
+    this.clampP = closing ? Math.min(1, this.clampP + dt / 0.3) : Math.max(0, this.clampP - dt / 0.3);
+    const e = this.clampP * this.clampP * (3 - 2 * this.clampP);
+    for (const c of this.clamps) { c.g.position.lerpVectors(c.home, c.shut, e); c.g.scale.setScalar(Math.max(0.001, this.regrow)); }
+    if (target && this.clampP >= 1) {
+      // the sealed cell leaves for its target
+      const cell = new THREE.Group();
+      for (const c of this.clamps) { const m = c.g.children[0].clone(); m.position.copy(c.shut).sub(new THREE.Vector3(0, c.shut.y, 0)); cell.add(m); }
+      this.root.add(cell);
+      const from = this.coreG.getWorldPosition(new THREE.Vector3());
+      this.shots.push({ g: cell, m: null, from, to: target.clone(), off: new THREE.Vector3(), t: 0, T: 0.7, main: true, arc: 0.25 + from.distanceTo(target) * 0.06 });
+      this.clampP = 0; this.regrow = 0;
+      this.cooldown = 2.6;
+      this.recoil = 0.6;
+      for (const c of this.clamps) c.g.position.copy(c.home);
     }
   }
 }
