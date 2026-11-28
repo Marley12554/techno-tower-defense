@@ -27,7 +27,7 @@
  *   corner pads and lit side strips; the drum vents light up.
  */
 import * as THREE from 'three';
-import { GEN, MAT, ROLE, annulus, at, barrel, box, cyl, joint, ring, strut, wall } from './kit';
+import { GEN, MAT, ROLE, annulus, at, box, cyl, joint, ring, strut, wall } from './kit';
 import { Aperture } from './aperture';
 import { DataStream } from './datastream';
 import { Tower3D } from './core';
@@ -65,6 +65,7 @@ void main() {
   float f = fract(u * (2.2 + r1 * 1.2) - uT * (0.3 + r1 * 0.2) + r1 * 7.0);
   float streak = smoothstep(0.25, 1.0, f) * smoothstep(1.0, 0.95, f);
   float fade = smoothstep(0.0, 0.12, u) * (0.35 + 0.65 * smoothstep(0.6, 0.95, u)) * smoothstep(1.0, 0.97, u);
+  fade *= smoothstep(0.95, 0.55, abs(vUv.y)); // soft sides: neighbouring sprays overlap and blend
   gl_FragColor = vec4(uColor * (0.3 + streak * line * 0.9) * fade * uOpacity, 1.0);
 }`;
 
@@ -247,11 +248,11 @@ export class Throttler extends Tower3D {
           const head = at(new THREE.Group(), 0, pTop, 0, g);
           joint(at(box(0.054, 0.036, 0.054, GEN.armor, 0.007), 0, 0, 0, head));
           joint(at(box(0.058, 0.006, 0.058, GEN.trim, 0.002), 0, 0.033, 0, head));
-          // lens emitter facing out and down over the range: a short barrel with a lit lens
+          // fan lens facing out and down over the range: a wide slot nozzle, as wide as its spray
           const em = at(new THREE.Group(), 0, 0.018, 0.027, head);
-          em.rotation.x = 0.55; // barrels run along +Z (outward here); tipped down toward the board
-          joint(at(barrel(0.012, 0.011, GEN.trim), 0, 0, 0, em));
-          joint(at(barrel(0.0085, 0.002, padMat), 0, 0, 0.011, em));
+          em.rotation.x = 0.55; // +Z points outward here; tipped down toward the board
+          joint(at(box(0.044, 0.016, 0.012, GEN.trim, 0.003), 0, -0.008, 0.0, em));
+          joint(at(box(0.036, 0.005, 0.003, padMat, 0.001), 0, -0.0025, 0.0115, em));
           this.lenses.push(at(new THREE.Object3D(), 0, 0, 0.014, em));
           this.rams.push({ ram, head, base: pTop });
           // arm carrying the upper choke stage
@@ -289,7 +290,7 @@ export class Throttler extends Tower3D {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setIndex(idx);
       this.lenses.forEach((lens, k) => {
-        const u = { uEm: { value: new THREE.Vector3() }, uR: { value: this.range * 0.98 }, uA: { value: 45 * D + k * 90 * D }, uSpan: { value: 45 * D }, uT: { value: Math.random() * 5 }, uOpacity: { value: 0.03 }, uColor: { value: col.clone().multiplyScalar(1.2) } };
+        const u = { uEm: { value: new THREE.Vector3() }, uR: { value: this.range * 0.98 }, uA: { value: 45 * D + k * 90 * D }, uSpan: { value: 60 * D }, uT: { value: Math.random() * 5 }, uOpacity: { value: 0.03 }, uColor: { value: col.clone().multiplyScalar(1.2) } };
         const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: u, vertexShader: FALL_VS, fragmentShader: FALL_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
         m.frustumCulled = false;
         m.renderOrder = 2;
