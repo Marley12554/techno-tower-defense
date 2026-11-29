@@ -54,7 +54,6 @@ export class Tesseract {
     const cx = Math.cos(this.xw), sx = Math.sin(this.xw), cz = Math.cos(this.zw), sz = Math.sin(this.zw);
     const ct = Math.cos(this.tumble), st = Math.sin(this.tumble);
     const s = this.size * this.scale;
-    let ni = 0;
     VERTS.forEach((v, i) => {
       let [x, y, z, w] = v;
       let [fx, fy, fz] = v; // the folded (plain cube) position
@@ -70,8 +69,22 @@ export class Tesseract {
       const k = this.dims === 4 ? 1.6 / (2.6 - w) : 0.62;
       const u = this.dims === 4 ? this.unfold : 1;
       this.p3[i].set((fx * 0.62 + (x * k - fx * 0.62) * u) * s, (fy * 0.62 + (y * k - fy * 0.62) * u) * s, (fz * 0.62 + (z * k - fz * 0.62) * u) * s);
+      void k;
+    });
+    this.draw();
+  }
+
+  /** Places the corners directly (group-local), for a cell held in place by its machine. 16 points, indexed like VERTS (bit 3 = the outer cube). */
+  holdAt(points: THREE.Vector3[]): void {
+    for (let i = 0; i < 16; i++) this.p3[i].copy(points[i]);
+    this.draw();
+  }
+
+  private draw(): void {
+    let ni = 0;
+    VERTS.forEach((v, i) => {
       if (this.dims === 4 || v[3] > 0) {
-        const r = this.thick * 1.6 * (this.dims === 4 ? 0.7 + 0.3 * k : 1);
+        const r = this.thick * 1.6;
         m4.compose(this.p3[i], q.identity(), sc.set(r, r, r));
         this.nodes.setMatrixAt(ni++, m4);
       }

@@ -22,6 +22,7 @@ import { SandboxR14 } from '../../src/render3d/legacy/r14-sandbox';
 import { SandboxMonolith } from '../../src/render3d/legacy/r15-sandbox-b';
 import { SandboxR15A } from '../../src/render3d/legacy/r15-sandbox-a';
 import { SandboxR16 } from '../../src/render3d/legacy/r16-sandbox';
+import { SandboxR17 } from '../../src/render3d/legacy/r17-sandbox';
 import { buildTower as buildR6 } from '../../src/render3d/legacy/r6';
 import { InspectorCamera } from '../../src/render3d/legacy/r8-camera';
 import { InspectorRobot } from '../../src/render3d/legacy/r8-robot';
@@ -37,14 +38,14 @@ const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean;
   inspector: { label: 'INSPECTOR', color: '#46c8ff', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['mk3', 'MK III', '']] },
   throttler: { label: 'THROTTLER', color: '#a58bff', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['mk3', 'MK III', '']] },
   // branch tier IIs are apex tiers, built later with the Inspector and Throttler Mk IVs
-  sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['cluster1', 'CLUSTER I', ''], ['remote1', 'REMOTE I', '']] },
+  sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['cluster1', 'CLUSTER I', ''], ['cluster2', 'CLUSTER II', 'HIVE'], ['remote1', 'REMOTE I', ''], ['remote2', 'REMOTE II', 'BREACH']] },
 };
 /* Older rounds stay viewable for comparison, behind the ⋯ menu. */
-type Version = 'current' | 'r16' | 'r15' | 'r14' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
+type Version = 'current' | 'r17' | 'r16' | 'r15' | 'r14' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
 const VERSIONS: Record<Lineage, { id: Version | '2d'; label: string }[]> = {
   inspector: [{ id: 'current', label: 'Current (round 10 · v3 Array lineage)' }, { id: 'r8a', label: 'Round 8 A · camera on a yoke' }, { id: 'r8b', label: 'Round 8 B · anxious robot' }, { id: 'r6', label: 'Round 6 · eye in a socket' }, { id: 'r5', label: 'Round 5 · camera on a yoke' }, { id: 'r4', label: 'Round 4 · first 3D' }, { id: '2d', label: 'Original 2D frames' }],
   throttler: [{ id: 'current', label: 'Current (round 12 · data stream)' }, { id: 'r11', label: 'Round 11 · core on a rod' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
-  sandbox: [{ id: 'current', label: 'Current (round 17 · mounted capsule, Mk I-II)' }, { id: 'r16', label: 'Round 16 · bare capsule' }, { id: 'r15', label: 'Round 15 · concepts A and B' }, { id: 'r14', label: 'Round 14 · glass prism' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
+  sandbox: [{ id: 'current', label: 'Current (round 18 · energy-held cell, all tiers)' }, { id: 'r17', label: 'Round 17 · mounted capsule' }, { id: 'r16', label: 'Round 16 · bare capsule' }, { id: 'r15', label: 'Round 15 · concepts A and B' }, { id: 'r14', label: 'Round 14 · glass prism' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
 };
 let version: Version = 'current';
 /** What the lab needs from any tower, whichever round it comes from. */
@@ -55,6 +56,7 @@ function makeTower(kind: Lineage, stage: Stage): LabTower {
   if (version === 'r8b' && kind === 'inspector') return new InspectorRobot(tier) as unknown as LabTower;
   if (version === 'r11' && kind === 'throttler') return new ThrottlerR11(tier) as unknown as LabTower;
   if (version === 'r10' && kind === 'throttler') return new ThrottlerR10(tier) as unknown as LabTower;
+  if (version === 'r17' && kind === 'sandbox') return new SandboxR17(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
   if (version === 'r16' && kind === 'sandbox') return new SandboxR16(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
   if (version === 'r14' && kind === 'sandbox') return new SandboxR14(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
   if (version === 'r13' && kind === 'sandbox') return new SandboxR13(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
@@ -177,7 +179,7 @@ function buildWorld(): void {
   world = new THREE.Group();
   scene.add(world);
   const L = LINEAGES[lineage];
-  const n = lineage === 'sandbox' && (version === 'current' || version === 'r16' || version === 'r13' || version === 'r14') ? 2 : L.stages.length;
+  const n = lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? 2 : lineage === 'sandbox' && version !== 'current' ? 4 : L.stages.length;
   const spacing = n > 3 ? 1.85 : 2.3;
   BW = Math.max(8.4, n * spacing + 1.6);
   BD = 5.6;
@@ -221,7 +223,7 @@ function buildWorld(): void {
   const concepts = lineage === 'sandbox' && version === 'r15';
   const stages: [Stage, string, string][] = concepts
     ? [['mk1', 'A · MK I', 'OCTANT CAPSULE'], ['mk2', 'A · MK II', 'OCTANT CAPSULE'], ['mk1', 'B · MK I', 'SPLIT MONOLITH'], ['mk2', 'B · MK II', 'SPLIT MONOLITH']]
-    : lineage === 'sandbox' && (version === 'current' || version === 'r16' || version === 'r13' || version === 'r14') ? L.stages.slice(0, 2) : L.stages;
+    : lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? L.stages.slice(0, 2) : version === 'current' ? L.stages : L.stages.filter(([st]) => !st.endsWith('2') || st === 'mk2');
   slots = stages.map(([stage, name, nick], i) => {
     const tower = concepts ? (i >= 2 ? new SandboxMonolith(stage as Exclude<Stage, 'mk3'>) : new SandboxR15A(stage as Exclude<Stage, 'mk3'>)) as unknown as LabTower : makeTower(lineage, stage);
     const x = (i - (n - 1) / 2) * spacing;
