@@ -29,6 +29,8 @@ export class Tesseract {
   xw = 0; zw = 0; tumble = 0;
   /** 0..1, scales the whole thing (used for fold-in collapses). */
   scale = 1;
+  /** 0..1 (4D only): 0 = folded, inner and outer cubes coincide so it reads as a plain cube; 1 = the full tesseract. */
+  unfold = 1;
 
   constructor(color: THREE.Color, readonly size: number, readonly dims: 3 | 4 = 4, thickness = 1) {
     this.edges = dims === 4 ? EDGES : EDGES.filter(([a, b]) => VERTS[a][3] > 0 && VERTS[b][3] > 0);
@@ -55,6 +57,7 @@ export class Tesseract {
     let ni = 0;
     VERTS.forEach((v, i) => {
       let [x, y, z, w] = v;
+      let [fx, fy, fz] = v; // the folded (plain cube) position
       if (this.dims === 4) {
         [x, w] = [x * cx - w * sx, x * sx + w * cx];
         [z, w] = [z * cz - w * sz, z * sz + w * cz];
@@ -62,8 +65,11 @@ export class Tesseract {
       // a slow 3D tumble so it never reads as a flat diagram
       [x, z] = [x * ct - z * st, x * st + z * ct];
       [y, z] = [y * Math.cos(0.5) - z * Math.sin(0.5), y * Math.sin(0.5) + z * Math.cos(0.5)];
+      [fx, fz] = [fx * ct - fz * st, fx * st + fz * ct];
+      [fy, fz] = [fy * Math.cos(0.5) - fz * Math.sin(0.5), fy * Math.sin(0.5) + fz * Math.cos(0.5)];
       const k = this.dims === 4 ? 1.6 / (2.6 - w) : 0.62;
-      this.p3[i].set(x * k * s, y * k * s, z * k * s);
+      const u = this.dims === 4 ? this.unfold : 1;
+      this.p3[i].set((fx * 0.62 + (x * k - fx * 0.62) * u) * s, (fy * 0.62 + (y * k - fy * 0.62) * u) * s, (fz * 0.62 + (z * k - fz * 0.62) * u) * s);
       if (this.dims === 4 || v[3] > 0) {
         const r = this.thick * 1.6 * (this.dims === 4 ? 0.7 + 0.3 * k : 1);
         m4.compose(this.p3[i], q.identity(), sc.set(r, r, r));
