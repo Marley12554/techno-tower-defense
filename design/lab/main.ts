@@ -37,17 +37,17 @@ import { showCompromised } from './compromised';
 
 type Lineage = 'inspector' | 'throttler' | 'sandbox';
 const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean; stages: [Stage, string, string][] }> = {
-  inspector: { label: 'INSPECTOR', color: '#46c8ff', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['mk3', 'MK III', '']] },
-  throttler: { label: 'THROTTLER', color: '#a58bff', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['mk3', 'MK III', '']] },
+  inspector: { label: 'INSPECTOR', color: '#46c8ff', redone: true, stages: [['mk1', 'INSPECTOR I', ''], ['mk2', 'INSPECTOR II', ''], ['mk3', 'INSPECTOR III', '']] },
+  throttler: { label: 'THROTTLER', color: '#a58bff', redone: true, stages: [['mk1', 'THROTTLER I', ''], ['mk2', 'THROTTLER II', ''], ['mk3', 'THROTTLER III', '']] },
   // branch tier IIs are apex tiers, built later with the Inspector and Throttler Mk IVs
-  sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['cluster1', 'CLUSTER I', ''], ['cluster2', 'CLUSTER II', 'HIVE'], ['remote1', 'REMOTE I', ''], ['remote2', 'REMOTE II', 'BREACH']] },
+  sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'SANDBOX I', ''], ['mk2', 'SANDBOX II', ''], ['cluster1', 'CLUSTER I', ''], ['cluster2', 'CLUSTER II · HIVE', ''], ['remote1', 'REMOTE I', ''], ['remote2', 'REMOTE II · BREACH', '']] },
 };
 /* Older rounds stay viewable for comparison, behind the ⋯ menu. */
 type Version = 'current' | 'r18' | 'r17' | 'r16' | 'r15' | 'r14' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
 const VERSIONS: Record<Lineage, { id: Version | '2d'; label: string }[]> = {
   inspector: [{ id: 'current', label: 'Current (round 10 · v3 Array lineage)' }, { id: 'r8a', label: 'Round 8 A · camera on a yoke' }, { id: 'r8b', label: 'Round 8 B · anxious robot' }, { id: 'r6', label: 'Round 6 · eye in a socket' }, { id: 'r5', label: 'Round 5 · camera on a yoke' }, { id: 'r4', label: 'Round 4 · first 3D' }, { id: '2d', label: 'Original 2D frames' }],
   throttler: [{ id: 'current', label: 'Current (round 12 · data stream)' }, { id: 'r11', label: 'Round 11 · core on a rod' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
-  sandbox: [{ id: 'current', label: 'Current (round 19 · apex block-outs beside the family)' }, { id: 'r18', label: 'Round 18 · box body, all tiers' }, { id: 'r17', label: 'Round 17 · mounted capsule' }, { id: 'r16', label: 'Round 16 · bare capsule' }, { id: 'r15', label: 'Round 15 · concepts A and B' }, { id: 'r14', label: 'Round 14 · glass prism' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
+  sandbox: [{ id: 'current', label: 'Current (round 20 · apex block-outs, revised)' }, { id: 'r18', label: 'Round 18 · box body, all tiers' }, { id: 'r17', label: 'Round 17 · mounted capsule' }, { id: 'r16', label: 'Round 16 · bare capsule' }, { id: 'r15', label: 'Round 15 · concepts A and B' }, { id: 'r14', label: 'Round 14 · glass prism' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
 };
 let version: Version = 'current';
 /** What the lab needs from any tower, whichever round it comes from. */
@@ -226,9 +226,9 @@ function buildWorld(): void {
   const concepts = lineage === 'sandbox' && version === 'r15';
   const blockouts = lineage === 'sandbox' && version === 'current';
   const stages: [Stage, string, string][] = blockouts
-    ? [['mk3', 'INSPECTOR MK III', 'FOR COMPARISON'], ['mk3', 'THROTTLER MK III', 'FOR COMPARISON'], ['cluster2', 'HIVE', 'BLOCK-OUT · CLUSTER II'], ['remote2', 'BREACH', 'BLOCK-OUT · REMOTE II']]
+    ? [['mk3', 'INSPECTOR III', 'FOR COMPARISON'], ['mk3', 'THROTTLER III', 'FOR COMPARISON'], ['cluster2', 'CLUSTER II · HIVE', 'BLOCK-OUT'], ['remote2', 'REMOTE II · BREACH', 'BLOCK-OUT']]
     : concepts
-    ? [['mk1', 'A · MK I', 'OCTANT CAPSULE'], ['mk2', 'A · MK II', 'OCTANT CAPSULE'], ['mk1', 'B · MK I', 'SPLIT MONOLITH'], ['mk2', 'B · MK II', 'SPLIT MONOLITH']]
+    ? [['mk1', 'A · SANDBOX I', 'OCTANT CAPSULE'], ['mk2', 'A · SANDBOX II', 'OCTANT CAPSULE'], ['mk1', 'B · SANDBOX I', 'SPLIT MONOLITH'], ['mk2', 'B · SANDBOX II', 'SPLIT MONOLITH']]
     : lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? L.stages.slice(0, 2) : version === 'r18' ? L.stages : L.stages.filter(([st]) => !st.endsWith('2') || st === 'mk2');
   slots = stages.map(([stage, name, nick], i) => {
     const tower = blockouts ? ([buildTower('inspector', 'mk3'), buildTower('throttler', 'mk3'), new HiveBlockout(), new BreachBlockout()][i] as unknown as LabTower) : concepts ? (i >= 2 ? new SandboxMonolith(stage as Exclude<Stage, 'mk3'>) : new SandboxR15A(stage as Exclude<Stage, 'mk3'>)) as unknown as LabTower : makeTower(lineage, stage);
@@ -243,7 +243,7 @@ function buildWorld(): void {
   labelEls = slots.map((s, i) => {
     const el = document.createElement('div');
     el.className = 'lbl';
-    el.innerHTML = `<b style="color:${L.color}">${i === 0 && !(lineage === 'sandbox' && version === 'current') ? L.label + ' ' : ''}${s.name}</b><span>${s.nick}</span>`;
+    el.innerHTML = `<b style="color:${L.color}">${s.name}</b><span>${s.nick}</span>`;
     labelsEl.append(el);
     return el;
   });
