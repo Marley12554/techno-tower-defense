@@ -5,7 +5,7 @@
  * Inspector IV · Panopticon and Throttler IV · Deadlock: first block-outs, built on
  * the III towers (Panopticon's pod posts grow into three arms, out, straight, then
  * in, framing the halo; Deadlock's lock towers carry a crown and deadbolts that slam
- * into the lens heads for the freeze).
+ * into the lens heads; Deadlock's mechanic is still open, the bolt cycle is a placeholder).
  *
  * Cluster II · Hive and Remote II · Breach: the Sandbox as a hulking containment
  * machine that physically turns (user, round 22). Heavy in a containment way, not
@@ -529,7 +529,7 @@ export class DeadlockBlockout extends Throttler {
   }
   protected override animate(dt: number, t: number, targets: THREE.Vector3[]): void {
     super.animate(dt, t, targets);
-    // the freeze: every few seconds the deadbolts slam into the lens heads, hold, and draw back
+    // placeholder cycle (Deadlock's mechanic is open): the deadbolts slam into the lens heads, hold, and draw back
     this.lt = (this.lt + dt) % 4;
     const lock = window4(this.lt, 1.0, 1.08, 1.85, 2.15);
     for (const b of this.bolts) b.position.x = 0.05 - 0.028 * lock;
