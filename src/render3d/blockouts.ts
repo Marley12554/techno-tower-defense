@@ -20,8 +20,7 @@
  * Remote II · Breach: a railgun. A turntable carries a breech housing with two
  *   massive rails; at the back they rise into tall walls whose inner faces are
  *   the emitters holding the cell between them, open above, and run forward as
- *   the barrel: a solid keel fills between them under a lit firing channel,
- *   two armored bands, and a muzzle bridge over a glowing slot so it reads from the
+ *   the barrel: two armored bands, and a muzzle bridge over a glowing slot so it reads from the
  *   front. Capacitor bank behind, a brace under the barrel. It
  *   turns to aim and fires flat, down the rails.
  */
@@ -149,8 +148,8 @@ export class HiveBlockout extends Blockout {
       const g = at(new THREE.Group(), 0, y, 0, r);
       g.rotation.y = (k * Math.PI) / 2;
       at(quarter(A, K, G, 0.09, H, FLARE, GEN.armor), 0, 0, 0, g);
-      joint(at(quarter(A + 0.006, K, G, 0.09, 0.016, 1, GEN.trim), 0, H - 0.016, 0, g)); // deck rim
-      joint(at(quarter(A * FLARE + 0.006, K, G, 0.09 * FLARE, 0.012, 1, GEN.trim), 0, 0, 0, g)); // foot band
+      joint(at(quarter(A + 0.006, K, G, 0.09, 0.014, 1, GEN.trim), 0, H - 0.018, 0, g)); // deck rim, kept below the deck so the faces don't fight
+      joint(at(quarter(A * FLARE + 0.006, K, G, 0.09 * FLARE, 0.012, 1, GEN.trim), 0, 0.002, 0, g)); // foot band
       // exhaust uptakes on both outer faces, under the tubes
       const vf = A * (FLARE + (1 - FLARE) * (0.025 / H)) + 0.003; // the flared face at the vent's foot
       for (const [vx, vz, ry] of [[vf, 0.068, Math.PI / 2], [0.068, vf, 0]] as const) {
@@ -180,7 +179,7 @@ export class HiveBlockout extends Blockout {
     }
     // the central core rises a step above the quarters; the main cell floats above its lit well
     at(chamfered(2 * K, H + 0.03, 0.035, GEN.gunmetal), 0, y, 0, r);
-    joint(at(chamfered(2 * K + 0.008, 0.012, 0.035, GEN.trim), 0, deck + 0.018, 0, r));
+    joint(at(chamfered(2 * K + 0.008, 0.012, 0.035, GEN.trim), 0, deck + 0.014, 0, r));
     const top = deck + 0.03;
     joint(at(box(0.1, 0.002, 0.1, GEN.gunmetalDark, 0.0005), 0, top, 0, r));
     joint(at(box(0.07, 0.002, 0.07, this.emit, 0.0005), 0, top + 0.001, 0, r));
@@ -248,9 +247,6 @@ export class BreachBlockout extends Blockout {
     joint(at(box(2 * gap - 0.01, 0.004, 0.14, this.emit, 0.001), 0, top, -0.015, h)); // lit floor under the cell
     this.cell.group.position.set(0, top + 0.09, -0.015);
     h.add(this.cell.group);
-    // the barrel: a solid keel fills between the rails' lower half, leaving a lit firing channel on top
-    joint(at(box(2 * gap + 0.004, 0.055, 0.5, GEN.gunmetalDark, 0.004), 0, top, 0.36, h));
-    joint(at(box(0.012, 0.004, 0.46, this.inlay, 0.001), 0, top + 0.055, 0.37, h));
     // two armored bands round the barrel
     for (const z of [0.33, 0.48]) {
       joint(at(box(2 * (gap + rw) + 0.024, 0.024, 0.04, GEN.trim, 0.005), 0, top - 0.024, z, h));
