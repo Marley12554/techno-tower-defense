@@ -11,9 +11,9 @@
  *   tesseract.
  */
 import * as THREE from 'three';
-import { GEN, at, box, cyl, joint } from './kit';
-import { type Stage } from './core';
-import { SandboxRitual } from './sandbox-ritual';
+import { GEN, at, box, cyl, joint } from '../kit';
+import { type Stage } from '../core';
+import { SandboxRitual } from '../sandbox-ritual';
 
 const SEAM = 0.008;
 const SLAB = [

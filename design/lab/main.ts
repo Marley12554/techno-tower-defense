@@ -19,7 +19,8 @@ import { SandboxR11 } from '../../src/render3d/legacy/r11-sandbox';
 import { SandboxR12 } from '../../src/render3d/legacy/r12-sandbox';
 import { SandboxR13 } from '../../src/render3d/legacy/r13-sandbox';
 import { SandboxR14 } from '../../src/render3d/legacy/r14-sandbox';
-import { SandboxMonolith } from '../../src/render3d/sandbox-b';
+import { SandboxMonolith } from '../../src/render3d/legacy/r15-sandbox-b';
+import { SandboxR15A } from '../../src/render3d/legacy/r15-sandbox-a';
 import { buildTower as buildR6 } from '../../src/render3d/legacy/r6';
 import { InspectorCamera } from '../../src/render3d/legacy/r8-camera';
 import { InspectorRobot } from '../../src/render3d/legacy/r8-robot';
@@ -38,11 +39,11 @@ const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean;
   sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'MK I', ''], ['mk2', 'MK II', ''], ['cluster1', 'CLUSTER I', ''], ['remote1', 'REMOTE I', '']] },
 };
 /* Older rounds stay viewable for comparison, behind the ⋯ menu. */
-type Version = 'current' | 'r14' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
+type Version = 'current' | 'r15' | 'r14' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
 const VERSIONS: Record<Lineage, { id: Version | '2d'; label: string }[]> = {
   inspector: [{ id: 'current', label: 'Current (round 10 · v3 Array lineage)' }, { id: 'r8a', label: 'Round 8 A · camera on a yoke' }, { id: 'r8b', label: 'Round 8 B · anxious robot' }, { id: 'r6', label: 'Round 6 · eye in a socket' }, { id: 'r5', label: 'Round 5 · camera on a yoke' }, { id: 'r4', label: 'Round 4 · first 3D' }, { id: '2d', label: 'Original 2D frames' }],
   throttler: [{ id: 'current', label: 'Current (round 12 · data stream)' }, { id: 'r11', label: 'Round 11 · core on a rod' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
-  sandbox: [{ id: 'current', label: 'Current (round 15 · concepts A and B, Mk I-II)' }, { id: 'r14', label: 'Round 14 · glass prism' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
+  sandbox: [{ id: 'current', label: 'Current (round 16 · capsule with a cross-split shell, Mk I-II)' }, { id: 'r15', label: 'Round 15 · concepts A and B' }, { id: 'r14', label: 'Round 14 · glass prism' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
 };
 let version: Version = 'current';
 /** What the lab needs from any tower, whichever round it comes from. */
@@ -174,7 +175,7 @@ function buildWorld(): void {
   world = new THREE.Group();
   scene.add(world);
   const L = LINEAGES[lineage];
-  const n = lineage === 'sandbox' && (version === 'r13' || version === 'r14') ? 2 : L.stages.length;
+  const n = lineage === 'sandbox' && (version === 'current' || version === 'r13' || version === 'r14') ? 2 : L.stages.length;
   const spacing = n > 3 ? 1.85 : 2.3;
   BW = Math.max(8.4, n * spacing + 1.6);
   BD = 5.6;
@@ -215,12 +216,12 @@ function buildWorld(): void {
   // towers
   slots.forEach((s) => s.tower.root.parent?.remove(s.tower.root));
   // round 15 compares two Sandbox body concepts side by side (A, B at Mk I and Mk II); rounds 13-14 have Mk I-II only
-  const concepts = lineage === 'sandbox' && version === 'current';
+  const concepts = lineage === 'sandbox' && version === 'r15';
   const stages: [Stage, string, string][] = concepts
     ? [['mk1', 'A · MK I', 'OCTANT CAPSULE'], ['mk2', 'A · MK II', 'OCTANT CAPSULE'], ['mk1', 'B · MK I', 'SPLIT MONOLITH'], ['mk2', 'B · MK II', 'SPLIT MONOLITH']]
-    : lineage === 'sandbox' && (version === 'r13' || version === 'r14') ? L.stages.slice(0, 2) : L.stages;
+    : lineage === 'sandbox' && (version === 'current' || version === 'r13' || version === 'r14') ? L.stages.slice(0, 2) : L.stages;
   slots = stages.map(([stage, name, nick], i) => {
-    const tower = concepts && i >= 2 ? (new SandboxMonolith(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower) : makeTower(lineage, stage);
+    const tower = concepts ? (i >= 2 ? new SandboxMonolith(stage as Exclude<Stage, 'mk3'>) : new SandboxR15A(stage as Exclude<Stage, 'mk3'>)) as unknown as LabTower : makeTower(lineage, stage);
     const x = (i - (n - 1) / 2) * spacing;
     tower.root.position.set(x, 0, 0);
     world.add(tower.root);
