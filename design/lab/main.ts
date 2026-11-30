@@ -617,6 +617,7 @@ let pinned: number | null = null;
 const pinPos = new THREE.Vector3();
 requestAnimationFrame(frame);
 (window as unknown as { __lab: unknown }).__lab = {
+  three: THREE, // for test scripts (the moving-parts clip sweep)
   get slots() { return slots; },
   focusOn: (i: number, z = 2.6) => { setSolo(i); zoomGoal = z; },
   unsolo: () => setSolo(null),
