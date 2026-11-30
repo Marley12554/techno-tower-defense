@@ -442,10 +442,9 @@ export class SandboxMortar extends Blockout {
           else joint(at(box(0.008, 0.003, L * 0.5, GEN.gunmetalDark, 0.001), 0, r + 0.0125, 0, s)); // vent slots
         }
         for (const sx of [-1, 1]) joint(at(cylZ(0.015, L * 0.6, GEN.gunmetal, 14), sx * 0.052, r + 0.006, 0.02 + L * 0.36, g));
-        const br = at(new THREE.Group(), 0, 0, 0.02 + L + 0.022, g);
-        joint(at(box(2 * r + 0.03, 2 * r + 0.02, 0.05, GEN.armor, 0.01), 0, -(r + 0.01), 0, br));
-        for (const sx of [-1, 1]) joint(at(box(0.004, r, 0.03, GEN.gunmetalDark, 0.001), sx * (r + 0.016), -r / 2, 0, br));
-        this.muzzle = 0.02 + L + 0.05;
+        // a heavy round muzzle lip with two side vent ports (no square brake over the bore)
+        joint(at(cylZ(r + 0.013, 0.032, GEN.armor, 28), 0, 0, 0.02 + L - 0.016, g));
+        for (const sx of [-1, 1]) joint(at(box(0.004, 0.018, 0.02, GEN.gunmetalDark, 0.001), sx * (r + 0.014), -0.009, 0.02 + L - 0.016, g));
       }
       top = r; jaw = mk2 ? 0.07 : 0.05; off = mk2 ? 0.07 : 0.05; rest = mk2 ? -1.45 : -1.5;
       // the pivot sits high and forward so the arm passes over the muzzle (and Sandbox II's brake) on its way
@@ -607,16 +606,18 @@ export class SandboxMortar extends Blockout {
     if (t < 1.7) { c.scale = 0.8 * (t < 0.9 ? 0.15 + 0.85 * ease(t / 0.9) : 1); c.unfold = ease(t / 0.8); }
     else c.scale = 0.8 * (1 - ease((t - 1.7) / 0.7));
     const split = ease((t - 1.7) / 0.7);
-    const slotAt = (k: number) => (hive ? 2.4 : k < 4 ? 2.4 : 3.7);
-    const fireOf = (k: number) => (hive ? 3.4 : k < 4 ? 3.2 : 4.5);
+    // each port is two deep: all eight cubes slot in, four at the front and four behind them inside the pod;
+    // after the first salvo the second four slide forward into the ports
+    void hive;
     this.cubes.forEach((cube, k) => {
-      const s = slotAt(k), f = fireOf(k), port = this.ports[k % this.ports.length];
-      cube.visible = t > 1.7 && t < f + 0.45;
+      const second = k >= 4, f = second ? 4.5 : 3.2, front = this.ports[k % 4], inside = front.clone().setZ(front.z - 0.07);
+      cube.visible = t > 1.7 && t < f + 0.45 && !(second && t > 3.0 && t < 3.7);
       if (!cube.visible) return;
       const net = C.clone().add(new THREE.Vector3(NET[k][0], NET[k][1], NET[k][2]).multiplyScalar(CROSS * split));
-      if (t < s) { cube.position.copy(net); cube.scale.setScalar(0.5 * Math.max(0.3, split)); }
-      else if (t < f) { const u = ease((t - s) / 0.6); cube.position.copy(net.lerp(port, u)); cube.scale.setScalar(0.5 + 0.5 * u); } // slotted into its port: the pod shows its loaded sandboxes
-      else { cube.position.copy(port).add(new THREE.Vector3(0, 0, ((t - f) / 0.45) * 0.6)); cube.scale.setScalar(0.7); } // fired
+      if (t < 2.4) { cube.position.copy(net); cube.scale.setScalar(0.5 * Math.max(0.3, split)); }
+      else if (t < 3.0) { const u = ease((t - 2.4) / 0.6); cube.position.copy(net.lerp(second ? inside : front, u)); cube.scale.setScalar(0.5 + 0.5 * u); } // slotted in
+      else if (t < f) cube.position.copy(second ? inside.clone().lerp(front, ease((t - 3.7) / 0.4)) : front); // waiting in its port
+      else { cube.position.copy(front).add(new THREE.Vector3(0, 0, ((t - f) / 0.45) * 0.6)); cube.scale.setScalar(0.7); } // fired
     });
     let coilU = 0, capU = 1;
     for (const f of fires) { coilU = Math.max(coilU, window4(t, f - 0.6, f, f, f + 0.6)); if (t >= f && t < f + 0.4) capU = 0; }
