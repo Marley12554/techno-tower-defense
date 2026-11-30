@@ -192,9 +192,18 @@ abstract class Blockout extends Tower3D {
     return y + 0.055;
   }
   /** A trunnion cheek: a heavy tapered side frame from the floor up past the pivot, with its hub. */
-  protected cheek(sx: number, xIn: number, w: number, floor: number, axis: number, zb: number, zt: number): void {
+  protected cheek(sx: number, xIn: number, w: number, floor: number, axis: number, zb: number, zt: number, armored = false): void {
     const tr = this.turret, x0 = sx > 0 ? xIn : -xIn - w;
     at(profileX([[-zb, floor], [zb, floor], [zt, axis + 0.06], [-zt, axis + 0.06]], x0, w, GEN.armor), 0, 0, 0, tr);
+    if (armored) {
+      // from tier II: an armor plate on the cheek's front face, with a lit line up it
+      const dy = axis + 0.06 - floor, dz = zt - zb, len = Math.hypot(dy, dz), th = Math.atan2(dz, dy);
+      const pl = at(new THREE.Group(), sx * (xIn + w / 2), floor + dy / 2, (zb + zt) / 2, tr);
+      pl.rotation.x = th;
+      pl.translateZ(0.007);
+      joint(at(box(w + 0.01, len * 0.82, 0.012, GEN.gunmetal, 0.004), 0, -len * 0.41, 0, pl));
+      joint(at(box(0.006, len * 0.6, 0.004, this.inlay, 0.001), 0, -len * 0.3, 0.007, pl));
+    }
     joint(at(box(0.004, axis - floor - 0.04, 0.012, this.inlay, 0.001), sx * (xIn + w + 0.001), floor + 0.015, -zb * 0.55, tr));
     const hub = at(new THREE.Group(), sx * (xIn + w), axis, 0, tr);
     joint(at(cylX(0.052, 0.03, GEN.gunmetal, 24), sx * 0.015, 0, 0, hub));
@@ -393,7 +402,7 @@ export class SandboxMortar extends Blockout {
     const AX = floor + P.ax;
     this.axis.set(0, AX, 0);
     const hubX = P.cheekIn + P.cheekW;
-    for (const sx of [-1, 1]) this.cheek(sx, P.cheekIn, P.cheekW, floor, AX, 0.13, 0.065);
+    for (const sx of [-1, 1]) this.cheek(sx, P.cheekIn, P.cheekW, floor, AX, 0.13, 0.065, big);
     // elevation: a geared arc on the gun beside the left hub, meshing with a pinion fixed to the cheek
     const ax = -(hubX + 0.045);
     const arcG = new THREE.TorusGeometry(0.1, 0.009, 6, 24, 2.0);
@@ -441,13 +450,15 @@ export class SandboxMortar extends Blockout {
       if (mk2) {
         // the recoil system: the barrel rides an armored cradle and slides back on every shot, braked by two
         // hydraulic recoil cylinders along its top whose rods clamp to it; a yoke across them carries the loader
-        at(box(2 * r + 0.034, 0.024, L * 0.78, GEN.armor, 0.006), 0, -(r + 0.024), 0.02 + L * 0.42, g); // cradle
+        at(box(2 * r + 0.034, 0.024, L * 0.9, GEN.armor, 0.006), 0, -(r + 0.024), 0.02 + L * 0.47, g); // cradle, out under the muzzle
+        joint(at(box(2 * r + 0.02, 0.005, 0.004, this.inlay, 0.001), 0, -(r + 0.006), 0.02 + L * 0.92 + 0.001, g)); // its lit front edge
         for (const sx of [-1, 1]) {
-          joint(at(box(0.012, 0.04, L * 0.78, GEN.gunmetal, 0.003), sx * (r + 0.011), -(r + 0.006), 0.02 + L * 0.42, g)); // cradle cheeks
-          joint(at(cylZ(0.015, L * 0.5, GEN.gunmetal, 14), sx * 0.046, r + 0.008, 0.02 + L * 0.3, g)); // recoil cylinder
-          joint(at(box(0.004, 0.004, L * 0.42, this.inlay, 0.001), sx * 0.046, r + 0.023, 0.02 + L * 0.3, g)); // its lit pressure line
-          joint(at(cylZ(0.006, 0.05, GEN.fin, 10), sx * 0.046, r + 0.008, 0.02 + L * 0.55 + 0.01, this.tube)); // rod
-          joint(at(box(0.026, 0.02, 0.02, GEN.trim, 0.004), sx * 0.046, r - 0.002, 0.02 + L * 0.68, this.tube)); // clamp on the barrel
+          joint(at(box(0.012, 0.04, L * 0.9, GEN.gunmetal, 0.003), sx * (r + 0.011), -(r + 0.006), 0.02 + L * 0.47, g)); // cradle cheeks
+          joint(at(cylZ(0.015, L * 0.75, GEN.gunmetal, 14), sx * 0.046, r + 0.008, 0.02 + L * 0.45, g)); // recoil cylinder, run forward
+          joint(at(cylZ(0.011, 0.003, this.inlay, 12), sx * 0.046, r + 0.008, 0.02 + L * 0.825 + 0.0015, g)); // its lit end cap, facing front
+          joint(at(box(0.004, 0.004, L * 0.6, this.inlay, 0.001), sx * 0.046, r + 0.023, 0.02 + L * 0.45, g)); // its lit pressure line
+          joint(at(cylZ(0.006, 0.02, GEN.fin, 10), sx * 0.046, r + 0.008, 0.02 + L * 0.84, this.tube)); // rod
+          joint(at(box(0.026, 0.02, 0.012, GEN.trim, 0.004), sx * 0.046, r - 0.002, 0.02 + L * 0.87, this.tube)); // clamp on the barrel
         }
         joint(at(box(0.12, 0.016, 0.03, GEN.armor, 0.004), 0, r + 0.022, 0.15, g)); // yoke
         // the coil also shows through a lit grille on the breech's top
@@ -685,7 +696,7 @@ export class RemoteRailgun extends Blockout {
     const AX = floor + 0.19;
     this.axis.set(0, AX, 0);
     for (const sx of [-1, 1]) {
-      this.cheek(sx, 0.16, 0.06, floor, AX, 0.14, 0.07);
+      this.cheek(sx, 0.16, 0.06, floor, AX, 0.14, 0.07, true);
       tr.add(cable([new THREE.Vector3(sx * 0.06, floor + 0.03, -0.2), new THREE.Vector3(sx * 0.2, floor + 0.03, -0.2), new THREE.Vector3(sx * 0.27, floor + 0.08, -0.1), new THREE.Vector3(sx * 0.255, AX - 0.03, -0.03)], 0.012, GEN.rubber));
     }
     // the capacitor pack on the turret floor (inherited from Sandbox II): you see it charge
