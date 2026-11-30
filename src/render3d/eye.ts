@@ -4,11 +4,12 @@
  * edge-on would vanish), and shows where it's looking by where its iris sits.
  *
  * The eye itself matures tier by tier (the same eye further along in time, nothing bolted round it):
- *   I   a simple almond, a plain iris ring and a pupil
- *   II  a second, finer outline; fibers in the iris; an inner ring
- *   III a scale of tick marks round the almond; the inner ring breaks into segments that turn
- *   IV  a larger, wider iris with counter-turning rings, micro-glyphs orbiting the pupil,
- *       ornate nodes on the outline, a soft aura
+ *   I   a small plain almond, a hollow iris ring, a pupil
+ *   II  the corners sweep out into wings; the iris fills in, fibrous
+ *   III a second lid layer round the first with bold lashes top and bottom; a bright segmented
+ *       ring turns inside the iris
+ *   IV  a third layer and a sunburst of long rays all round, diamond nodes, a counter-turning
+ *       ring, a calm light in the pupil, a soft aura
  *
  * Personality (the anxious bouncer): idle, the gaze snaps from place to place with overshoot and
  * double-takes; with a hostile near it widens and the pupil dilates; locked on, it narrows, the
@@ -26,58 +27,73 @@ uniform float uTier; uniform float uM;
 varying vec2 vUv;
 const float TAU = 6.2831853;
 float line(float x, float w) { return smoothstep(w, 0.0, abs(x)); }
+/** Signed distance (>0 inside) to an almond of half-width w and half-height h: the overlap of two circles. */
+float almond(vec2 p, float w, float h) {
+  p.x /= w; h /= w;
+  float d = (1.0 - h * h) / (2.0 * h), R = h + d;
+  return min(R - length(p - vec2(0.0, -d)), R - length(p - vec2(0.0, d))) * w;
+}
+/** A swept wing flicking up and out from the almond's corner (x from x0, length L, rise k). */
+float wing(vec2 p, float x0, float L, float k, float w) {
+  float ax = abs(p.x), u = ax - x0;
+  float f = k * u * u, slope = 2.0 * k * u;
+  float dist = abs(p.y - f) / sqrt(1.0 + slope * slope);
+  float along = step(0.0, u) * smoothstep(L, L * 0.55, u);  // tapers off at its tip
+  return line(dist, w * (1.0 - 0.6 * clamp(u / L, 0.0, 1.0))) * along;
+}
 void main() {
   float t2 = step(1.5, uTier), t3 = step(2.5, uTier), t4 = step(3.5, uTier);
   // the plane is wider than the almond; p is in almond units (x: -1..1), the same scale across and up
   vec2 p = vec2(vUv.x * uM, vUv.y * uM * uAspect);
-  float h = 0.5 * uOpen;                          // half-height of the almond
-  float d = (1.0 - h * h) / (2.0 * h), R = h + d; // two circles whose overlap is the almond
-  float e = min(R - length(p - vec2(0.0, -d)), R - length(p - vec2(0.0, d))); // >0 inside, distance to the edge
+  float h = 0.5 * uOpen;
+  float e = almond(p, 1.0, h);
   float inside = step(0.0, e), outside = 1.0 - inside;
+  float pa = atan(p.y, p.x), up = abs(sin(pa));
 
-  /* ---------------------------------------------------------------- the almond */
-  float lw = 0.075 - 0.02 * t2;                   // lines get finer and crisper as it matures
-  float outline = line(e, lw) + 0.45 * exp(-max(-e, 0.0) * 9.0) * outside;
-  outline += t2 * 0.75 * line(e + 0.075, 0.022);  // II: a second, finer outline
-  float pa = atan(p.y, p.x);
-  float nt = mix(48.0, 72.0, t4);                 // III: a scale of tick marks beyond the outlines
-  float tf = fract(pa / TAU * nt);
-  float band = smoothstep(-0.175, -0.155, e) * smoothstep(-0.105, -0.125, e);
-  float major = step(fract(pa / TAU * nt / 6.0), 1.0 / 6.0); // IV: every sixth tick runs longer
-  float band2 = smoothstep(-0.22, -0.2, e) * smoothstep(-0.105, -0.125, e);
-  float dash = smoothstep(0.0, 0.05, tf) * smoothstep(0.32, 0.26, tf);
-  outline += t3 * 0.8 * dash * mix(band, band2, major * t4);
-  // IV: diamond nodes at the corners and the top and bottom of the outline, and a soft aura
-  float nd = min(min(abs(p.x - 1.0) + abs(p.y), abs(p.x + 1.0) + abs(p.y)), min(abs(p.x) + abs(p.y - h - 0.075), abs(p.x) + abs(p.y + h + 0.075)));
-  outline += t4 * (smoothstep(0.055, 0.04, nd) * 1.2);
-  outline += t4 * 0.12 * exp(-max(-e, 0.0) * 4.5) * outside;
+  /* ------------------------------------------------- the eye's shape, by tier */
+  // I: a plain almond
+  float shape = line(e, 0.07) + 0.4 * exp(-max(-e, 0.0) * 9.0) * outside;
+  // II: the corners sweep out into wings (it gains definition)
+  shape += t2 * wing(p, 0.97, 0.5 + 0.15 * t3, 1.1 - 0.35 * t4, 0.055); // IV: flatter, so they never read as horns
+  // III: a second, larger lid layer round the first, with bold lashes radiating off it top and bottom
+  float e2 = almond(p, 1.2, h + 0.17);
+  shape += t3 * line(e2, 0.045) * smoothstep(1.24, 1.12, abs(p.x));
+  float nl = 14.0, lf = fract(pa / TAU * nl);
+  float lash = smoothstep(0.0, 0.08, lf) * smoothstep(0.42, 0.3, lf) * smoothstep(0.35, 0.55, up);
+  shape += t3 * (1.0 - t4) * lash * smoothstep(-0.02, 0.0, -e2) * smoothstep(-0.2, -0.13, e2);
+  // IV: a third layer and a sunburst of long rays all round (the radiant, all-seeing eye), diamond nodes
+  float e3 = almond(p, 1.42, h + 0.36);
+  shape += t4 * 0.8 * line(e3, 0.035) * smoothstep(1.46, 1.34, abs(p.x));
+  float nr = 32.0, rf = fract(pa / TAU * nr), longRay = step(0.5, fract(floor(pa / TAU * nr) * 0.5));
+  float ray = smoothstep(0.0, 0.1, rf) * smoothstep(0.4, 0.28, rf);
+  float reach = mix(0.16, 0.36, longRay);
+  shape += t4 * ray * smoothstep(-0.02, 0.0, -e3) * smoothstep(-reach - 0.02, -reach * 0.5, e3) * 0.9;
+  float nd = min(min(abs(p.x - 1.0) + abs(p.y), abs(p.x + 1.0) + abs(p.y)), min(abs(p.x) + abs(p.y - h - 0.17), abs(p.x) + abs(p.y + h + 0.17)));
+  shape += t4 * smoothstep(0.075, 0.05, nd) * 1.2;
+  shape += t4 * 0.1 * exp(-max(-e3, 0.0) * 4.0) * step(e3, 0.0);
 
   /* ----------------------------------------------------------------- the iris */
   vec2 q = p - uGaze;
   float r = length(q), a = atan(q.y, q.x);
   float ri = 0.44 + 0.05 * t4, rp = uPupil;
-  float ring = line(r - ri, 0.06 - 0.025 * t2);
-  float fiber = mix(0.5, 0.5 + 0.5 * sin(a * 26.0), t2);
-  float fiber2 = 0.5 + 0.5 * sin(a * 54.0 - uT * 0.35);           // IV: a finer weave turning the other way
-  float irisFill = smoothstep(ri, ri - 0.02, r) * smoothstep(rp, rp + 0.04, r) * (0.22 + 0.36 * fiber + t4 * 0.18 * fiber2);
-  float pupilRim = line(r - rp, 0.05 - 0.015 * t2);
-  // II: an inner ring; III: it breaks into segments that turn slowly; IV: a counter-turning outer one too
-  float r2 = mix(0.31, 0.33, t4);
-  float seg = mix(1.0, smoothstep(0.74, 0.7, fract(a / TAU * 6.0 + uT * 0.035)), t3);
-  float inner = t2 * line(r - r2, 0.02) * seg;
-  float seg3 = smoothstep(0.6, 0.56, fract(a / TAU * 9.0 - uT * 0.05));
-  float outer = t4 * line(r - (ri + 0.065), 0.016) * seg3;
-  // IV: micro-glyphs orbiting between the pupil and the inner ring
-  float ca = a + uT * 0.22, cell = fract(ca / TAU * 12.0) - 0.5;
-  vec2 g = vec2(cell * TAU / 12.0 * r, r - 0.225);
-  float glyph = t4 * smoothstep(0.03, 0.02, abs(g.x)) * smoothstep(0.014, 0.008, abs(g.y)) * step(0.5, fract(floor(ca / TAU * 12.0) * 0.37 + 0.2) + 0.3);
+  float ring = line(r - ri, 0.065 - 0.015 * t2);
+  float fiber = 0.5 + 0.5 * sin(a * 26.0);
+  float fiber2 = 0.5 + 0.5 * sin(a * 54.0 - uT * 0.35);
+  // I: a hollow ring; II on: a solid, fibrous iris; IV: a second weave turning the other way
+  float irisFill = smoothstep(ri, ri - 0.02, r) * smoothstep(rp, rp + 0.04, r) * mix(0.12, 0.42 + 0.4 * fiber + t4 * 0.2 * fiber2, t2);
+  float pupilRim = line(r - rp, 0.055);
+  // III: a bright segmented ring inside the iris that turns slowly; IV: a counter-turning one too
+  float seg = smoothstep(0.7, 0.62, fract(a / TAU * 6.0 + uT * 0.04));
+  float inner = t3 * line(r - 0.32, 0.035) * seg;
+  float seg3 = smoothstep(0.6, 0.52, fract(a / TAU * 9.0 - uT * 0.05));
+  float outer = t4 * line(r - 0.24, 0.025) * seg3;
+  float core = t4 * smoothstep(rp * 0.6, 0.0, r) * 0.9;             // IV: a calm light in the pupil
 
-  // faint holographic scanlines drifting slowly through it
   float scan = 0.82 + 0.18 * sin((p.y + uT * 0.12) * 90.0);
   float pupilDark = 1.0 - smoothstep(rp - 0.02, rp - 0.06, r) * 0.9;
-  float body = inside * (0.1 + (ring * 1.2 + irisFill * 1.2 + pupilRim * 1.4 + inner * 0.95 + outer * 0.9 + glyph * 1.3) * scan) * pupilDark;
-  float edge = smoothstep(1.0, 0.8, abs(vUv.x)) * smoothstep(1.0, 0.8, abs(vUv.y)); // no visible plane edge
-  float light = (outline * 1.3 + body) * uGlow * edge;
+  float body = inside * ((0.1 + (ring * 1.2 + irisFill * 1.1 + pupilRim * 1.4 + inner * 1.2 + outer * 1.0) * scan) * pupilDark + core);
+  float edge = smoothstep(1.0, 0.85, abs(vUv.x)) * smoothstep(1.0, 0.85, abs(vUv.y)); // no visible plane edge
+  float light = (shape * 1.3 + body) * uGlow * edge;
   gl_FragColor = vec4(uColor * light, 1.0);
 }`;
 
@@ -102,7 +118,7 @@ export class HoloEye {
   constructor(color: THREE.Color, readonly width: number, readonly tier: 1 | 2 | 3 | 4) {
     this.u.uColor.value.copy(color).multiplyScalar(1.5);
     this.u.uTier.value = tier;
-    const M = this.u.uM.value = tier >= 3 ? 1.45 : 1.25; // room for the ticks and the aura
+    const M = this.u.uM.value = [1.25, 1.6, 1.75, 2.15][tier - 1]; // room for the wings, lid layers and rays
     const w = (width * M) / 1.25;
     const g = new THREE.PlaneGeometry(w, w * this.u.uAspect.value);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
@@ -194,6 +210,6 @@ export class HoloEye {
     const narrow = trance ? 0.06 : 0.13; // the trance stays open and calm rather than squinting
     this.u.uOpen.value += ((1 + 0.18 * wide - narrow * focus) - this.u.uOpen.value) * Math.min(1, dt * 6);
     this.u.uPupil.value += ((0.17 + 0.07 * wide - 0.08 * focus) - this.u.uPupil.value) * Math.min(1, dt * 6);
-    this.u.uGlow.value = glow * (this.tier === 4 ? 0.7 : 1); // the large eye at the same brightness, not brighter
+    this.u.uGlow.value = glow * [1, 0.95, 0.85, 0.7][this.tier - 1]; // more light in the shape, so less per line: glow parity
   }
 }

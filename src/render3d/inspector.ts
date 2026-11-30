@@ -147,7 +147,7 @@ export class Inspector extends Tower3D {
     if (T === 3) joint(at(ring(0.086, 0.003, studMat), 0, y + 0.002, 0, r));
     /* ------------------------------------------------------------ the eye */
     // the eye itself matures tier by tier (see eye.ts); it grows a little each time
-    const eyeW = apex ? 0.28 : [0.15, 0.17, 0.19][T - 1];
+    const eyeW = apex ? 0.27 : [0.13, 0.16, 0.2][T - 1];
     const eyeY = y + (apex ? 0.29 : [0.11, 0.12, 0.13][T - 1]);
     const eyeH = eyeW * 0.62;
     this.eye = new HoloEye(col, eyeW, apex ? 4 : T);
