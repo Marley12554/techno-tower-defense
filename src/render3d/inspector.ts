@@ -14,9 +14,15 @@
  * antenna         -                   short mast                     mast telescopes up
  *
  * No aiming head: the body stays fixed and a holographic eye, projected from the
- * head (`eye.ts`), does the looking; it matures tier by tier (bare, set, spined, crowned). Personality is nervous equipment: a radar
- * the radar bars spin, the lens breathes; on a hostile the bars snap to
- * its bearing, the iris tightens and the halo contracts.
+ * head (`eye.ts`), does the looking. The eye itself matures tier by tier (finer
+ * lines, a richer iris, ticks, turning rings); nothing is built round it. The
+ * radar bars spin and the lens breathes; on a hostile each bar snaps to a
+ * target's bearing, the eye narrows and the halo contracts.
+ *
+ * Targets: I and II read one, III reads up to three at once (one strand each,
+ * every strand at the full rate; the pupil flicks between them), and IV ·
+ * Panopticon reads everything in range at once with one fixed total rate split
+ * between them, so each strand thins as the count grows.
  *
  * It doesn't shoot, it reads (deep packet inspection): on lock a thin strand
  * appears instantly between the lens and the packet (the query), and on each
@@ -40,6 +46,8 @@ const POD_THETA = [60 * D, 180 * D, 300 * D];
 /** Radar bar rotation speed (rad/s). */
 const SWEEP_SPEED = 2.2;
 
+interface Chunk { glyphs: THREE.Sprite[]; u: number; len: number }
+interface Strand { trace: THREE.Mesh; chunks: Chunk[]; target: THREE.Vector3 | null; at: THREE.Vector3; from: THREE.Vector3; cd: number }
 interface Pod { spin: THREE.Group; slot: THREE.MeshStandardMaterial; yaw: Spring; speed: number; sweep: number }
 
 export class Inspector extends Tower3D {
@@ -52,15 +60,15 @@ export class Inspector extends Tower3D {
   private haloY = 0;
   private haloMats: THREE.MeshBasicMaterial[] = [];
   private trimMat: THREE.MeshStandardMaterial;
-  private trace: THREE.Mesh;
-  private chunks: { glyphs: THREE.Sprite[]; off: THREE.Vector3[]; u: number; from: THREE.Vector3; len: number }[] = [];
-  private lastTarget = new THREE.Vector3();
+  private strands: Strand[] = [];
+  private readonly apex: boolean;
   private intake = 0;
   private focus = 0;
   private breath = 0;
 
   constructor(readonly tier: 1 | 2 | 3, apex = false) {
     super();
+    this.apex = apex;
     const col = ROLE.dmg, T = tier, r = this.root;
     this.lensMat = this.addGlow(col, 0.55, 3.2);
     const trimMat = this.trimMat = this.addGlow(col, 0.5, 2.2);
@@ -137,57 +145,19 @@ export class Inspector extends Tower3D {
     joint(at(cyl(0.03, 0.004, this.lensMat, 20), 0, y + 0.03, 0, r));
     if (T >= 2) joint(at(ring(0.077, 0.005, GEN.trim), 0, y + 0.002, 0, r));
     if (T === 3) joint(at(ring(0.086, 0.003, studMat), 0, y + 0.002, 0, r));
-    /* ------------------------------------------------- the eye, and what grows round it */
-    // it matures tier by tier: I a bare eye; II a machined setting cradles it; III sensor spines grow
-    // from the setting, uneven, and the halo rings it; IV the large eye in a heavy irregular crown
-    const eyeW = apex ? 0.3 : [0.15, 0.17, 0.19][T - 1];
+    /* ------------------------------------------------------------ the eye */
+    // the eye itself matures tier by tier (see eye.ts); it grows a little each time
+    const eyeW = apex ? 0.28 : [0.15, 0.17, 0.19][T - 1];
     const eyeY = y + (apex ? 0.29 : [0.11, 0.12, 0.13][T - 1]);
     const eyeH = eyeW * 0.62;
-    this.eye = new HoloEye(col, eyeW);
+    this.eye = new HoloEye(col, eyeW, apex ? 4 : T);
     at(this.eye.mesh, 0, eyeY, 0, r);
     this.eyeCenter.set(0, eyeY, 0);
-    const beamMat = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.2), transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false });
-    if (!apex) { // the projection rising from the aperture into the eye
+    if (!apex) { // the projection rising from the aperture into the eye (Panopticon's arms cast its eye instead)
+      const beamMat = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.2), transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false });
       const bh = eyeY - eyeH * 0.3 - (y + 0.034);
       const bg = new THREE.CylinderGeometry(eyeW * 0.26, 0.026, bh, 24, 1, true); bg.translate(0, bh / 2, 0);
       at(new THREE.Mesh(bg, beamMat), 0, y + 0.034, 0, r);
-    }
-    const spike = (a: THREE.Vector3, b: THREE.Vector3, r0: number) => { // a tapered spine with a lit tip
-      const len = a.distanceTo(b), g = new THREE.CylinderGeometry(0.0012, r0, len, 6); g.translate(0, len / 2, 0);
-      const m = joint(new THREE.Mesh(g, GEN.trim)); m.position.copy(a); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); m.castShadow = true; r.add(m);
-      joint(at(box(0.008, 0.008, 0.008, studMat, 0.002), b.x, b.y - 0.004, b.z, r));
-    };
-    // deterministic unevenness, so the growth is awkward but the same every time
-    const jit = (k: number) => { const x = Math.sin(k * 127.1 + 31.7) * 43758.5453; return x - Math.floor(x); };
-    if (T >= 2) {
-      // the setting: three prongs rising round the eye from the head, each with a stud holding the projection
-      const pr = apex ? 0.17 : 0.088 + 0.008 * (T - 2), top = eyeY + eyeH / 2 + (apex ? 0.1 : 0.022);
-      for (let k = 0; k < 3; k++) {
-        const th = (60 + k * 120) * D, ux = Math.sin(th), uz = Math.cos(th);
-        const foot = new THREE.Vector3(ux * 0.1, y, uz * 0.1), knee = new THREE.Vector3(ux * pr, eyeY - eyeH * 0.4, uz * pr), tip = new THREE.Vector3(ux * pr * 0.86, top, uz * pr * 0.86);
-        r.add(joint(strut(foot, knee, apex ? 0.013 : 0.007, GEN.armor)), joint(strut(knee, tip, apex ? 0.011 : 0.006, GEN.armor)));
-        joint(at(box(apex ? 0.03 : 0.016, apex ? 0.03 : 0.016, apex ? 0.03 : 0.016, GEN.gunmetal, 0.003), knee.x, knee.y - 0.008, knee.z, r));
-        const stud = joint(at(box(0.012, 0.012, 0.006, studMat, 0.002), tip.x, tip.y - 0.012, tip.z, r)); stud.rotation.y = th;
-        if (T === 3) { // sensor spines grow out of the setting, uneven
-          for (let n = 0; n < (apex ? 4 : 2); n++) {
-            const e = 0.35 + jit(k * 7 + n) * (apex ? 0.9 : 0.8), sw = (jit(k * 13 + n * 3) - 0.5) * 0.9, len = (apex ? 0.12 : 0.05) + jit(k * 5 + n * 11) * (apex ? 0.16 : 0.07);
-            const from = n % 2 ? tip : knee.clone().lerp(tip, 0.55);
-            const dir = new THREE.Vector3(Math.sin(th + sw) * Math.cos(e), Math.sin(e), Math.cos(th + sw) * Math.cos(e));
-            spike(from, from.clone().addScaledVector(dir, len), apex ? 0.008 : 0.005);
-          }
-        }
-      }
-      if (apex) {
-        // the crown: heavy irregular plates leaning out round the eye (sides and back, never in front of it), lit seams, long spines
-        for (const [deg, hgt, lean] of [[100, 0.15, 0.35], [150, 0.19, 0.25], [210, 0.17, 0.3], [262, 0.13, 0.42]] as [number, number, number][]) {
-          const th = deg * D, g = at(new THREE.Group(), Math.sin(th) * 0.19, eyeY - 0.08, Math.cos(th) * 0.19, r);
-          g.rotation.y = th; g.rotation.x = -lean;
-          joint(at(box(0.07, hgt, 0.022, GEN.armor, 0.006), 0, 0, 0, g));
-          joint(at(box(0.006, hgt * 0.7, 0.004, studMat, 0.001), 0, hgt * 0.15, 0.012, g));
-          const tipW = new THREE.Vector3(0, hgt, 0); g.updateMatrix(); tipW.applyMatrix4(g.matrix);
-          spike(tipW, tipW.clone().add(new THREE.Vector3(Math.sin(th) * 0.06, 0.12 + jit(deg) * 0.1, Math.cos(th) * 0.06)), 0.01);
-        }
-      }
     }
     at(this.lensTip, 0, eyeY, 0, r); // the read strand starts at the pupil (moved there every frame)
 
@@ -257,26 +227,30 @@ export class Inspector extends Tower3D {
       this.pods.push({ spin, slot, yaw, speed: SWEEP_SPEED, sweep: i * 2 });
     }
 
-    /* ------------------------------------------------- strand + read stream */
-    // chunks of binary that travel back along the strand from the packet into the lens
+    /* ------------------------------------------------ strands + read streams */
+    // one strand per target it reads; chunks of binary travel back along each from the packet into the eye
     const [t0, t1] = glyphTextures();
-    for (let i = 0; i < 8; i++) {
-      const glyphs: THREE.Sprite[] = [], off: THREE.Vector3[] = [];
-      for (let k = 0; k < 4; k++) {
-        const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: Math.random() < 0.5 ? t0 : t1, color: col.clone().lerp(new THREE.Color('#ffffff'), 0.35), transparent: true, opacity: 0, depthWrite: false }));
-        g.scale.setScalar(0.05);
-        g.visible = false;
-        g.renderOrder = 4;
-        r.add(g);
-        glyphs.push(g);
-        off.push(new THREE.Vector3(0, 0.012, 0));
-      }
-      this.chunks.push({ glyphs, off, u: -1, from: new THREE.Vector3(), len: 1 });
-    }
+    const nStrands = apex ? 8 : T === 3 ? 3 : 1, nChunks = apex ? 10 : 8;
     const tg = new THREE.CylinderGeometry(0.0025, 0.0025, 1, 6); tg.translate(0, 0.5, 0);
-    this.trace = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-    this.trace.visible = false;
-    r.add(this.trace);
+    for (let s = 0; s < nStrands; s++) {
+      const chunks: Chunk[] = [];
+      for (let i = 0; i < nChunks; i++) {
+        const glyphs: THREE.Sprite[] = [];
+        for (let k = 0; k < 4; k++) {
+          const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: Math.random() < 0.5 ? t0 : t1, color: col.clone().lerp(new THREE.Color('#ffffff'), 0.35), transparent: true, opacity: 0, depthWrite: false }));
+          g.scale.setScalar(0.05);
+          g.visible = false;
+          g.renderOrder = 4;
+          r.add(g);
+          glyphs.push(g);
+        }
+        chunks.push({ glyphs, u: -1, len: 1 });
+      }
+      const trace = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.4), transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }));
+      trace.visible = false;
+      r.add(trace);
+      this.strands.push({ trace, chunks, target: null, at: new THREE.Vector3(), from: new THREE.Vector3(), cd: Math.random() * 0.1 });
+    }
   }
 
   /** A group sitting on face k of a hex (flats at ±X) at height y, local +Z = the face's outward normal. */
@@ -307,21 +281,34 @@ export class Inspector extends Tower3D {
     const target = targets[0] ?? null;
     this.locks.length = 0;
 
+    // which targets the strands hold: a strand keeps its target while it stays in range, free strands take new ones
+    const S = this.strands;
+    for (const st of S) if (st.target && !targets.includes(st.target)) this.drop(st);
+    for (const tg of targets) {
+      if (S.some((st) => st.target === tg)) continue;
+      const free = S.find((st) => !st.target);
+      if (!free) break;
+      free.target = tg;
+    }
+    const held = S.filter((st) => st.target);
+
     let aligned = this.pods.length === 0;
-    for (const p of this.pods) {
-      if (target) {
+    this.pods.forEach((p, i) => {
+      // each radar bar spots one of the targets being read
+      const tg = held.length ? held[i % held.length].target! : target;
+      if (tg) {
         p.sweep += dt * 3;
-        const want = this.yawTo(p.spin, target) + Math.sin(p.sweep) * 0.25 * (1 - this.focus);
+        const want = this.yawTo(p.spin, tg) + Math.sin(p.sweep) * 0.25 * (1 - this.focus);
         p.spin.rotation.y = p.yaw.step(want, 380, 26, dt);
         if (Math.abs(wrap(want - p.yaw.x)) < 0.4) aligned = true;
       } else {
-        // steady rotation in step with the sweep; after a contact it eases back up to speed
+        // steady rotation; after a contact it eases back up to speed
         p.yaw.v += (p.speed - p.yaw.v) * Math.min(1, dt * 2.5);
         p.yaw.x += p.yaw.v * dt;
         p.spin.rotation.y = p.yaw.x;
       }
       p.slot.emissiveIntensity = 0.6 + this.alert * 2.4;
-    }
+    });
     const locked = !!target && this.alert > 0.6 && aligned;
     this.focus += ((locked ? 1 : 0) - this.focus) * Math.min(1, dt * 4);
 
@@ -330,8 +317,9 @@ export class Inspector extends Tower3D {
     const b = (0.5 + 0.5 * Math.sin(this.breath)) * (1 - this.focus);
     this.lensMat.emissiveIntensity += b * 0.9;
     this.trimMat.emissiveIntensity += b * 0.35;
-    // the eye: nervous glances when idle, wide with a hostile near, narrowed and steady when locked
-    this.eye.update(dt, t, this.alert, this.focus, target, 0.85 + 0.35 * this.alert + this.intake * 0.6 + b * 0.15);
+    // the eye: nervous glances when idle, wide with a hostile near, narrowed on its targets when locked
+    const reads = locked ? held.map((st) => st.target!) : [];
+    this.eye.update(dt, t, this.alert, this.focus, target, reads, 0.85 + 0.2 * this.alert + this.intake * 0.3 + b * 0.15);
     this.lensTip.position.copy(this.root.worldToLocal(this.eye.pupilWorld()));
 
     // halo: idles slow and wide; spins up and contracts when locked
@@ -343,48 +331,55 @@ export class Inspector extends Tower3D {
       this.haloMats[1].opacity = 0.08 + this.alert * 0.12 + b * 0.04;
     }
 
-    // the strand: appears the instant it locks, holds steady while locked
-    const tm = this.trace.material as THREE.MeshBasicMaterial;
-    tm.opacity = locked ? 0.28 : 0; // appears and disappears instantly
-    this.trace.visible = locked;
-    const a = this.lensTip.position;
-    if (target) this.lastTarget.copy(this.root.worldToLocal(target.clone()));
-    const tl = this.lastTarget;
-    if (target) {
-      const d = tl.clone().sub(a);
-      this.trace.position.copy(a);
-      this.trace.scale.set(1, d.length(), 1);
-      this.trace.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
-    }
-    // each read: the layer is stripped at the packet now, and a chunk of it starts back up the strand
-    if (locked && target) {
-      this.locks.push(target);
-      if (this.cooldown <= 0) {
-        const free = this.chunks.find((c) => c.u < 0);
-        this.cooldown = [0.42, 0.33, 0.26][this.tier - 1];
-        this.onFire?.({ from: this.lensTip.getWorldPosition(new THREE.Vector3()), to: target.clone(), kind: 'field', color: ROLE.dmg, tier: this.tier });
-        if (free) { free.u = 0; free.from.copy(tl); free.len = Math.max(0.3, tl.distanceTo(a)); }
+    // read interval per strand: I-III read each target at the full rate; IV splits one total rate between them
+    const interval = this.apex ? 0.12 * Math.max(1, held.length) : [0.42, 0.33, 0.26][this.tier - 1];
+    const tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    for (const st of S) {
+      if (!st.target) continue;
+      if (!locked) { this.hide(st); continue; } // the strands appear the instant it locks and vanish when it drops
+      st.at.copy(this.root.worldToLocal(st.target.clone()));
+      // where it starts: the pupil (I-III), or the point on the iris rim facing its target (IV, the strands radiate)
+      st.from.copy(this.apex ? this.root.worldToLocal(this.eye.rimWorld(st.target)) : this.lensTip.position);
+      const d = tmp.copy(st.at).sub(st.from);
+      st.trace.visible = true;
+      st.trace.position.copy(st.from);
+      st.trace.scale.set(1, d.length(), 1);
+      st.trace.quaternion.setFromUnitVectors(up, d.normalize());
+      this.locks.push(st.target);
+      // each read: the layer is stripped at the packet now, and a chunk of it starts back up the strand
+      st.cd -= dt;
+      if (st.cd <= 0) {
+        st.cd += interval;
+        if (st.cd < 0) st.cd = interval;
+        this.onFire?.({ from: this.root.localToWorld(st.from.clone()), to: st.target.clone(), kind: 'field', color: ROLE.dmg, tier: this.tier });
+        const free = st.chunks.find((c) => c.u < 0);
+        if (free) { free.u = 0; free.len = Math.max(0.3, st.at.distanceTo(st.from)); }
+      }
+      for (const c of st.chunks) {
+        if (c.u < 0) continue;
+        c.u += (dt * 1.4) / c.len;
+        c.glyphs.forEach((g, k) => {
+          const u = c.u - k * (0.075 / c.len); // a short train of digits
+          g.visible = u > 0 && u < 1;
+          if (!g.visible) return;
+          g.position.lerpVectors(st.at, st.from, u).y += 0.012; // rides the strand as the packet moves
+          (g.material as THREE.SpriteMaterial).opacity = Math.sin(u * Math.PI) * 0.9;
+        });
+        if (c.u - 3 * (0.075 / c.len) >= 1) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); this.intake = Math.min(1, this.intake + (this.apex ? 0.12 : 0.22)); }
       }
     }
-    const tmp = new THREE.Vector3();
-    for (const c of this.chunks) {
-      if (c.u < 0) continue;
-      if (!locked) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); continue; } // the strand is gone, and so is its data
-      c.u += (dt * 1.4) / c.len;
-      const from = tl; // rides the strand as the packet moves
-      c.glyphs.forEach((g, k) => {
-        const u = c.u - k * (0.075 / c.len); // a short train of digits
-        g.visible = u > 0 && u < 1;
-        if (!g.visible) return;
-        g.position.lerpVectors(from, a, u).add(tmp.copy(c.off[k]));
-        (g.material as THREE.SpriteMaterial).opacity = Math.sin(u * Math.PI) * 0.9;
-      });
-      if (c.u - 3 * (0.075 / c.len) >= 1) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); this.intake = Math.min(1, this.intake + 0.22); }
-    }
-    // the lens takes the stream in: a glow that builds and settles, not a flash per read
+    // the eye takes the streams in: a glow that builds and settles, not a flash per read
     this.intake = Math.max(0, this.intake - dt * 0.9);
     this.lensMat.emissiveIntensity += this.intake * 0.8;
   }
+
+  /** The strand and its data vanish at once (it keeps its target). */
+  private hide(st: Strand): void {
+    st.trace.visible = false;
+    for (const c of st.chunks) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); }
+  }
+  /** The target left: the strand lets go. */
+  private drop(st: Strand): void { this.hide(st); st.target = null; }
 }
 
 let glyphTex: [THREE.Texture, THREE.Texture] | null = null;

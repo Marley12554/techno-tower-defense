@@ -916,7 +916,7 @@ export class PanopticonBlockout extends Inspector {
     const r = this.root;
     const eye = this.eyeCenter;
     const lit = new THREE.MeshStandardMaterial({ color: ROLE.dmg, emissive: ROLE.dmg, emissiveIntensity: 1.6 });
-    const beamMat = new THREE.MeshBasicMaterial({ color: ROLE.dmg.clone().multiplyScalar(1.2), transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false });
+    const beamMat = new THREE.MeshBasicMaterial({ color: ROLE.dmg.clone().multiplyScalar(1.2), transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false });
     for (const th of [60, 180, 300].map((d) => (d * Math.PI) / 180)) {
       // the pod posts grow into three arms, out, straight, then in; their heads are the projectors that cast the eye
       const u = (rad: number, y: number) => new THREE.Vector3(Math.sin(th) * rad, y, Math.cos(th) * rad);
@@ -930,8 +930,8 @@ export class PanopticonBlockout extends Inspector {
       joint(at(box(0.05, 0.04, 0.06, GEN.armor, 0.008), 0, -0.02, 0, head));
       joint(at(cylZ(0.016, 0.006, lit, 16), 0, 0, 0.032, head));
       // its projection beam into the eye
-      const a = p3.clone(), len = a.distanceTo(eye);
-      const g = new THREE.CylinderGeometry(0.03, 0.012, len, 16, 1, true); g.translate(0, len / 2, 0);
+      const a = p3.clone(), len = a.distanceTo(eye) - 0.13; // ends at the eye's edge, so the beams don't skewer it
+      const g = new THREE.CylinderGeometry(0.018, 0.01, len, 16, 1, true); g.translate(0, len / 2, 0);
       const m = new THREE.Mesh(g, beamMat); m.position.copy(a); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), eye.clone().sub(a).normalize()); r.add(m);
     }
   }

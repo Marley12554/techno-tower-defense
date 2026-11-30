@@ -270,7 +270,7 @@ function buildWorld(): void {
   solo = null;
   updateNote();
   renderVersionMenu();
-  packets.forEach((p, i) => { p.dist = (i / packets.length) * total; });
+  packets[0].dist = 0;
   focusGoal.copy(HOME); zoomGoal = 1;
   resize();
   if (CHECK) {
@@ -283,7 +283,7 @@ function buildWorld(): void {
 // Invincible: hits strip layers, layers regrow, nothing dies. Shows layered health without emptying the board.
 interface Packet { g: THREE.Group; core: THREE.Mesh; coreMat: THREE.MeshStandardMaterial; shells: THREE.Mesh[]; mats: THREE.MeshStandardMaterial[]; cracks: THREE.LineSegments[]; exposed: number; shadow: THREE.Mesh; pool: THREE.Mesh; layers: number; hits: number; regrow: number; dist: number; pos: THREE.Vector3 }
 const packets: Packet[] = [];
-for (let i = 0; i < 1; i++) {
+for (let i = 0; i < 4; i++) { // packet 0 alone, or a convoy of four with SWARM on
   const g = new THREE.Group();
   const coreMat = glow(ROLE.hot, 3.2);
   const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.055, 0), coreMat);
@@ -389,7 +389,7 @@ function bracket(): THREE.LineSegments {
 }
 
 /* ------------------------------------------------------------------ camera */
-let azim = 0, elev = THREE.MathUtils.degToRad(48), turntable = false, slow = false, hostiles = true;
+let azim = 0, elev = THREE.MathUtils.degToRad(48), turntable = false, slow = false, hostiles = true, swarm = false;
 const HOME = new THREE.Vector3(0, 0.3, -0.1);
 const focus = HOME.clone(), focusGoal = HOME.clone();
 let zoom = 1, zoomGoal = 1;
@@ -483,6 +483,7 @@ function setSolo(i: number | null): void {
 }
 
 const $ = (id: string) => document.getElementById(id)!;
+$('swarm').addEventListener('click', () => { swarm = !swarm; $('swarm').classList.toggle('on', swarm); });
 $('hostiles').addEventListener('click', () => { hostiles = !hostiles; $('hostiles').classList.toggle('on', hostiles); });
 $('turn').addEventListener('click', () => { turntable = !turntable; $('turn').classList.toggle('on', turntable); if (!turntable) { azim = 0; elev = THREE.MathUtils.degToRad(48); } });
 $('slow').addEventListener('click', () => { slow = !slow; $('slow').classList.toggle('on', slow); });
@@ -564,11 +565,11 @@ function frame(now: number): void {
   placeCamera();
 
   const visible: Packet[] = [];
-  for (const p of packets) {
-    p.dist += dt * 1.15;
+  packets.forEach((p, i) => {
+    p.dist = i === 0 ? p.dist + dt * 1.15 : packets[0].dist - i * 0.55; // the convoy follows packet 0
     along(p.dist, p.pos);
     p.pos.y = 0.28 + Math.sin(tAcc * 3 + p.dist) * 0.025;
-    const show = hostiles && !inTunnel(p.pos);
+    const show = hostiles && (swarm || i === 0) && !inTunnel(p.pos);
     p.g.visible = p.shadow.visible = p.pool.visible = show;
     if (show) visible.push(p);
     p.regrow -= dt;
@@ -579,7 +580,7 @@ function frame(now: number): void {
     for (const m of p.mats) m.emissiveIntensity += (0.8 - m.emissiveIntensity) * Math.min(1, dt * 1.5);
     p.shadow.position.set(p.pos.x, 0.003, p.pos.z);
     p.pool.position.set(p.pos.x, 0.004, p.pos.z);
-  }
+  });
   // towers see hostiles in range and in front of the wall, nearest first
   const lockSet = new Set<THREE.Vector3>();
   for (const s of slots) {
@@ -621,13 +622,14 @@ requestAnimationFrame(frame);
 (window as unknown as { __lab: unknown }).__lab = {
   three: THREE, // for test scripts (the moving-parts clip sweep)
   get slots() { return slots; },
-  focusOn: (i: number, z = 2.6) => { setSolo(i); zoomGoal = z; },
+  focusOn: (i: number, z = 2.6, y?: number) => { setSolo(i); zoomGoal = z; if (y !== undefined) focusGoal.y = y; },
   unsolo: () => setSolo(null),
   setVersion: (v: Version) => { version = v; buildWorld(); },
   setView: (a: number, el: number) => { azim = a; elev = el; },
   setLineage: (l: Lineage) => { lineage = l; buildWorld(); },
   /** Test hook: feeds tower i a fixed target in front of it (null to stop), so slow screenshots can catch any state. */
   pin: (i: number | null) => { pinned = i; },
+  setSwarm: (on: boolean) => { swarm = on; $('swarm').classList.toggle('on', swarm); },
   /** Test hook: puts the hostile on the front straight just before tower i. */
   parkNear: (i: number) => {
     const v = new THREE.Vector3();
