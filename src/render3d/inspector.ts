@@ -38,8 +38,11 @@ import { HoloEye } from './eye';
 
 const D = Math.PI / 180;
 /** Where things sit, so later tiers keep earlier parts exactly in place. */
-const FOOT_H = 0.03, OCT_H = 0.035, FOOTING_H = 0.035, NECK_H = 0.035, HEAD_R = 0.12, HEAD_H = 0.055;
-const POD_R = 0.32, POD_POST_H = 0.2;
+const FOOT_H = 0.03, OCT_H = 0.035, NECK_H = 0.035, HEAD_R = 0.12, HEAD_H = 0.055;
+/** Mk I's two-layer hex plinth (kept at every tier) and the processor housing on it. */
+const HEX1_R = 0.34, HEX1_H = 0.04, HEX2_R = 0.26, HEX2_H = 0.035, HOUSE_R = 0.19, HOUSE_H = 0.17;
+export const POD_R = 0.375;
+const POD_POST_H = 0.2;
 /** Pod bearings (theta: x = sin, z = cos). Mk II's pod is front-right; Mk III adds back and front-left. */
 const POD_THETA = [60 * D, 180 * D, 300 * D];
 
@@ -48,6 +51,8 @@ const SWEEP_SPEED = 2.2;
 
 interface Chunk { glyphs: THREE.Sprite[]; u: number; len: number }
 interface Strand { trace: THREE.Mesh; chunks: Chunk[]; target: THREE.Vector3 | null; at: THREE.Vector3; from: THREE.Vector3; cd: number }
+interface Card { mat: THREE.MeshStandardMaterial; v: number }
+interface Pulse { mesh: THREE.Mesh; u: number }
 interface Pod { spin: THREE.Group; slot: THREE.MeshStandardMaterial; yaw: Spring; speed: number; sweep: number }
 
 export class Inspector extends Tower3D {
@@ -61,6 +66,14 @@ export class Inspector extends Tower3D {
   private haloMats: THREE.MeshBasicMaterial[] = [];
   private trimMat: THREE.MeshStandardMaterial;
   private strands: Strand[] = [];
+  /** The processor: data runs from the eye down the conduit into the card bay; the fan spins with the load. */
+  private cards: Card[] = [];
+  private pulses: Pulse[] = [];
+  private path: THREE.Vector3[] = [];
+  private pathLen = 1;
+  private sweep = -1;
+  private fan!: THREE.Group;
+  private fanSpeed = 2;
   private readonly apex: boolean;
   private intake = 0;
   private focus = 0;
@@ -74,61 +87,118 @@ export class Inspector extends Tower3D {
     const trimMat = this.trimMat = this.addGlow(col, 0.5, 2.2);
     const ventMat = this.addGlow(col, 0.25, 1.6);
     const studMat = this.addGlow(col, 0.6, 2.6);
-    this.base(col, [0.5, 0.65, 0.8][T - 1], [0.26, 0.36, 0.44][T - 1]);
+    this.base(col, [0.55, 0.7, 0.85][T - 1], [0.36, 0.45, 0.5][T - 1]);
     this.range = [2.4, 2.8, 3.2][T - 1];
 
     /* ------------------------------------------------------------- plinth */
+    // Mk I: a two-layer hex plinth. Mk II: an octagonal deck under it, which the radar post stands on.
+    // Mk III: a wide foot with rim lights, which the three posts' bracing anchors into.
     let y = 0;
-    if (T === 3) { // wide foot with rim lights, under Mk II's octagon
-      at(prism(8, 0.46, FOOT_H, GEN.gunmetalDark), 0, 0, 0, r);
-      this.rim(8, 0.46, FOOT_H, GEN.gunmetal);
+    if (T === 3) {
+      at(prism(8, 0.5, FOOT_H, GEN.gunmetalDark), 0, 0, 0, r);
+      this.rim(8, 0.5, FOOT_H, GEN.gunmetal);
       for (let i = 0; i < 8; i++) {
         const a = (i + 0.5) * 45 * D;
-        const s = joint(at(box(0.05, 0.006, 0.012, studMat, 0.002), Math.sin(a) * 0.415, FOOT_H - 0.002, Math.cos(a) * 0.415, r));
+        const s = joint(at(box(0.06, 0.006, 0.012, studMat, 0.002), Math.sin(a) * 0.455, FOOT_H - 0.002, Math.cos(a) * 0.455, r));
         s.rotation.y = a;
       }
       y = FOOT_H;
     }
     const plinthTop = T >= 2 ? y + OCT_H : 0;
     if (T >= 2) {
-      at(prism(8, 0.38, OCT_H, GEN.gunmetalDark), 0, y, 0, r);
-      joint(at(prism(8, 0.383, 0.006, GEN.trim), 0, y + OCT_H - 0.01, 0, r));
-      this.rim(8, 0.38, y + OCT_H, GEN.trim);
+      at(prism(8, 0.44, OCT_H, GEN.gunmetalDark), 0, y, 0, r);
+      joint(at(prism(8, 0.443, 0.006, GEN.trim), 0, y + OCT_H - 0.01, 0, r));
+      this.rim(8, 0.44, y + OCT_H, GEN.trim);
       y += OCT_H;
     }
-    // Mk I's hex footing stays at every tier, with its lit trim
-    at(hexX(0.23, FOOTING_H, GEN.armor), 0, y, 0, r);
-    joint(at(hexX(0.233, 0.006, GEN.trim), 0, y + FOOTING_H - 0.009, 0, r));
-    joint(at(hexX(0.232, 0.005, trimMat), 0, y + 0.01, 0, r)); // inlaid light strip
-    this.rim(6, 0.23, y + FOOTING_H, GEN.trim);
-    y += FOOTING_H;
+    at(hexX(HEX1_R, HEX1_H, GEN.gunmetalDark), 0, y, 0, r);
+    joint(at(hexX(HEX1_R + 0.003, 0.005, trimMat), 0, y + 0.014, 0, r)); // inlaid light strip
+    this.rim(6, HEX1_R, y + HEX1_H, GEN.trim);
+    y += HEX1_H;
+    at(hexX(HEX2_R, HEX2_H, GEN.armor), 0, y, 0, r);
+    joint(at(hexX(HEX2_R + 0.003, 0.007, GEN.trim), 0, y + HEX2_H - 0.01, 0, r));
+    this.rim(6, HEX2_R, y + HEX2_H, GEN.trim);
+    y += HEX2_H;
 
-    /* ------------------------------------------------------------- column */
-    // Mk I: a short pedestal. Mk II: it becomes the armored lower stage (taller, vented, conduits).
-    const lowR = T === 1 ? 0.17 : 0.2, lowH = T === 1 ? 0.09 : 0.17;
-    const lowY = y;
-    at(hexX(lowR, lowH, T === 1 ? GEN.gunmetal : GEN.armor), 0, y, 0, r);
+    /* ------------------------------------------------- processor housing */
+    // what the eye reads is processed here: data runs down the conduit on the front corner into a bay of
+    // blade cards (front-left face) that light card by card; a fan behind a grille (front-right) cools it
+    const lowR = HOUSE_R, lowH = HOUSE_H, lowY = y;
+    at(hexX(lowR, lowH, GEN.armor), 0, y, 0, r);
     joint(at(hexX(lowR + 0.003, 0.008, GEN.trim), 0, y + lowH - 0.011, 0, r));
-    if (T >= 2) {
-      joint(at(hexX(lowR + 0.002, 0.006, GEN.rubber), 0, y + 0.045, 0, r)); // panel seam
-      // vents on the two front faces
-      for (const k of [0, 5]) {
-        const face = this.face(lowR, k, y, r);
-        for (let i = 0; i < 4; i++) {
-          joint(at(box(0.014, 0.075, 0.006, GEN.rubber, 0.002), -0.042 + i * 0.028, 0.065, 0, face));
-          if (T === 3) joint(at(box(0.006, 0.06, 0.007, ventMat, 0.001), -0.042 + i * 0.028, 0.072, 0, face));
-        }
+    joint(at(hexX(lowR + 0.002, 0.006, GEN.rubber), 0, y + 0.03, 0, r)); // panel seam
+    // the card bay
+    const bay = this.face(lowR, 5, y, r);
+    joint(at(box(0.125, 0.11, 0.004, GEN.darkGlass, 0.002), 0, 0.045, 0.001, bay));
+    for (const by of [0.043, 0.157]) joint(at(box(0.135, 0.008, 0.012, GEN.trim, 0.002), 0, by, 0.004, bay));
+    for (const bx of [-0.064, 0.064]) joint(at(box(0.007, 0.118, 0.012, GEN.trim, 0.002), bx, 0.041, 0.004, bay));
+    for (let i = 0; i < 4; i++) {
+      const cx = 0.039 - i * 0.026; // the card nearest the conduit first
+      joint(at(box(0.015, 0.09, 0.01, GEN.gunmetal, 0.002), cx, 0.055, 0.006, bay));
+      const mat = new THREE.MeshStandardMaterial({ color: '#0b0f14', emissive: col.clone(), emissiveIntensity: 0.2, metalness: 0, roughness: 0.4 });
+      joint(at(box(0.005, 0.072, 0.003, mat, 0.001), cx, 0.064, 0.0115, bay));
+      this.cards.push({ mat, v: 0 });
+    }
+    // the fan: a lit throat, a spinning rotor, a ring and grille bars
+    const fanF = this.face(lowR, 0, y, r);
+    joint(at(new THREE.Mesh(new THREE.CircleGeometry(0.046, 28), ventMat), 0, 0.1, 0.001, fanF));
+    this.fan = at(new THREE.Group(), 0, 0.1, 0.004, fanF);
+    at(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.006, 16).rotateX(Math.PI / 2), GEN.trim), 0, 0, 0, this.fan);
+    for (let k = 0; k < 5; k++) {
+      const arm = at(new THREE.Group(), 0, 0, 0, this.fan);
+      arm.rotation.z = (k / 5) * Math.PI * 2;
+      const bl = joint(at(box(0.014, 0.034, 0.002, GEN.fin, 0.001), 0, 0.024, 0, arm));
+      bl.rotation.y = 0.5;
+    }
+    joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.006, 8, 32), GEN.trim), 0, 0.1, 0.006, fanF));
+    for (const gy of [-0.022, 0, 0.022]) joint(at(box(0.096 * Math.cos(Math.asin(gy / 0.05)), 0.004, 0.004, GEN.gunmetal, 0.001), 0, 0.1 + gy, 0.009, fanF));
+    // the data conduit down the front corner, from the head to the bay
+    const cTop = y + lowH;
+    joint(at(box(0.011, lowH - 0.03, 0.008, trimMat, 0.002), 0, y + 0.03, lowR - 0.001, r));
+    if (T >= 2) { // armored guards flanking it
+      for (const s of [-1, 1]) {
+        const g = joint(at(box(0.012, lowH - 0.04, 0.016, GEN.gunmetal, 0.003), s * 0.019, y + 0.03, lowR - 0.012, r));
+        g.rotation.y = s * 0.5;
       }
       this.conduits(lowR, y, lowH, trimMat);
     }
     y += lowH;
-    if (T === 3) { // upper stage telescopes out of the lower one
-      const upR = 0.15, upH = 0.14;
+    let upTop = y, upR = 0;
+    if (T === 3) { // upper stage telescopes out of the housing, vented, carrying the head higher
+      upR = 0.15; const upH = 0.14;
       joint(at(hexX(upR + 0.012, 0.012, GEN.trim), 0, y, 0, r)); // telescoping collar
       at(hexX(upR, upH, GEN.armor), 0, y, 0, r);
       joint(at(hexX(upR + 0.003, 0.008, GEN.trim), 0, y + upH - 0.011, 0, r));
+      for (const k of [0, 5]) {
+        const face = this.face(upR, k, y, r);
+        for (let i = 0; i < 3; i++) {
+          joint(at(box(0.014, 0.075, 0.006, GEN.rubber, 0.002), -0.03 + i * 0.03, 0.035, 0, face));
+          joint(at(box(0.006, 0.06, 0.007, ventMat, 0.001), -0.03 + i * 0.03, 0.042, 0, face));
+        }
+      }
       this.conduits(upR, y, upH, trimMat);
-      y += upH;
+      joint(at(box(0.011, upH - 0.02, 0.008, trimMat, 0.002), 0, y + 0.01, upR - 0.001, r)); // the data conduit continues up
+      y += upH; upTop = y;
+    }
+    // the path a read takes from the head down to the bay
+    this.path = T === 3
+      ? [new THREE.Vector3(0, upTop, upR + 0.006), new THREE.Vector3(0, cTop + 0.01, upR + 0.006), new THREE.Vector3(0, cTop, lowR + 0.006), new THREE.Vector3(0, lowY + 0.08, lowR + 0.006)]
+      : [new THREE.Vector3(0, cTop, lowR + 0.006), new THREE.Vector3(0, lowY + 0.08, lowR + 0.006)];
+    this.pathLen = 0;
+    for (let i = 1; i < this.path.length; i++) this.pathLen += this.path[i].distanceTo(this.path[i - 1]);
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.024, 0.006), new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      m.visible = false; r.add(m);
+      this.pulses.push({ mesh: m, u: -1 });
+    }
+    // Mk II: a heat-sink crown under the head (on the topmost stage, so Mk III's moves up with it)
+    if (T >= 2) {
+      const flat = hexFlat(T === 3 ? upR : lowR) - 0.012, inner = 0.072, d = flat - inner;
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2 + Math.PI / 12;
+        const f = joint(at(box(0.005, 0.026, d, GEN.fin, 0.001), Math.sin(a) * (inner + d / 2), y, Math.cos(a) * (inner + d / 2), r));
+        f.rotation.y = a;
+      }
     }
 
     /* --------------------------------------------------------- head + lens */
@@ -202,20 +272,32 @@ export class Inspector extends Tower3D {
     }
 
     /* ---------------------------------------------------------- radar pods */
-    const nPods = T === 1 ? 0 : T === 2 ? 1 : 3;
+    const nPods = T === 3 ? 3 : 1;
     for (let i = 0; i < nPods; i++) {
-      const th = POD_THETA[i], px = Math.sin(th) * POD_R, pz = Math.cos(th) * POD_R;
-      at(cyl(0.03, 0.012, GEN.trim, 16), px, plinthTop, pz, r); // foot
-      at(cyl(0.018, POD_POST_H, GEN.gunmetal, 12), px, plinthTop + 0.012, pz, r);
-      const top = plinthTop + 0.012 + POD_POST_H;
-      at(cyl(0.034, 0.022, GEN.armor, 20), px, top, pz, r); // turntable
-      // strut back to the lower stage, so the pod is braced to the body
-      const flat = hexFlat(lowR);
-      const a = new THREE.Vector3(Math.sin(th) * flat * 0.92, lowY + lowH * 0.72, Math.cos(th) * flat * 0.92);
-      const b = new THREE.Vector3(px - Math.sin(th) * 0.016, top - 0.04, pz - Math.cos(th) * 0.016);
-      r.add(joint(strut(a, b, 0.009, GEN.gunmetal)));
+      const th = POD_THETA[i];
+      let top: number, px: number, pz: number;
+      if (T === 1) {
+        // Mk I: the bar rides a bracket off the housing's corner, above the top
+        px = Math.sin(th) * 0.27; pz = Math.cos(th) * 0.27; top = lowY + lowH + 0.004;
+        const a = new THREE.Vector3(Math.sin(th) * (lowR - 0.01), lowY + lowH - 0.035, Math.cos(th) * (lowR - 0.01));
+        r.add(joint(strut(a, new THREE.Vector3(px, top - 0.006, pz), 0.011, GEN.gunmetal)));
+        at(cyl(0.028, 0.02, GEN.armor, 20), px, top - 0.016, pz, r);
+        top += 0.004;
+      } else {
+        // Mk II: it moves out onto its own post on the deck, braced back to the housing
+        px = Math.sin(th) * POD_R; pz = Math.cos(th) * POD_R;
+        at(cyl(0.028, 0.012, GEN.trim, 16), px, plinthTop, pz, r); // foot
+        at(cyl(0.018, POD_POST_H, GEN.gunmetal, 12), px, plinthTop + 0.012, pz, r);
+        top = plinthTop + 0.012 + POD_POST_H;
+        at(cyl(0.034, 0.022, GEN.armor, 20), px, top, pz, r); // turntable
+        const flat = hexFlat(lowR);
+        const a = new THREE.Vector3(Math.sin(th) * flat * 0.92, lowY + lowH * 0.72, Math.cos(th) * flat * 0.92);
+        const b = new THREE.Vector3(px - Math.sin(th) * 0.016, top - 0.04, pz - Math.cos(th) * 0.016);
+        r.add(joint(strut(a, b, 0.009, GEN.gunmetal)));
+        top += 0.022;
+      }
       // the spinning array bar
-      const spin = at(new THREE.Group(), px, top + 0.022, pz, r);
+      const spin = at(new THREE.Group(), px, top, pz, r);
       at(cyl(0.01, 0.018, GEN.trim, 10), 0, 0, 0, spin);
       at(box(0.18, 0.042, 0.024, GEN.armor, 0.006), 0, 0.018, 0, spin);
       const slot = glowFor(this, col);
@@ -365,12 +447,49 @@ export class Inspector extends Tower3D {
           g.position.lerpVectors(st.at, st.from, u).y += 0.012; // rides the strand as the packet moves
           (g.material as THREE.SpriteMaterial).opacity = Math.sin(u * Math.PI) * 0.9;
         });
-        if (c.u - 3 * (0.075 / c.len) >= 1) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); this.intake = Math.min(1, this.intake + (this.apex ? 0.12 : 0.22)); }
+        if (c.u - 3 * (0.075 / c.len) >= 1) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); this.intake = Math.min(1, this.intake + (this.apex ? 0.12 : 0.22)); this.sendDown(); }
       }
     }
+    // the processor: each read runs down the conduit as a pulse, then lights the cards one after another
+    const tmpP = new THREE.Vector3();
+    for (const pl of this.pulses) {
+      if (pl.u < 0) continue;
+      pl.u += (dt * 0.9) / this.pathLen;
+      if (pl.u >= 1) { pl.u = -1; pl.mesh.visible = false; this.sweep = 0; continue; }
+      this.along(pl.u * this.pathLen, tmpP);
+      pl.mesh.position.copy(tmpP);
+      (pl.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, Math.sin(pl.u * Math.PI) * 2);
+    }
+    if (this.sweep >= 0) {
+      const prev = this.sweep;
+      this.sweep += dt / 0.07;
+      this.cards.forEach((c, i) => { if (prev <= i && this.sweep > i) c.v = 1; });
+      if (this.sweep > this.cards.length) this.sweep = -1;
+    }
+    for (const c of this.cards) { c.v = Math.max(0, c.v - dt * 1.6); c.mat.emissiveIntensity = 0.25 + c.v * 2.4 + this.alert * 0.2; }
+    // the fan idles slowly and spins up with the load
+    const fanWant = 2.5 + this.alert * 4 + this.intake * 22;
+    this.fanSpeed += (fanWant - this.fanSpeed) * Math.min(1, dt * 1.5);
+    this.fan.rotation.z -= this.fanSpeed * dt;
+
     // the eye takes the streams in: a glow that builds and settles, not a flash per read
     this.intake = Math.max(0, this.intake - dt * 0.9);
     this.lensMat.emissiveIntensity += this.intake * 0.8;
+  }
+
+  /** A read has landed in the eye: send it down the conduit to the card bay. */
+  private sendDown(): void {
+    const p = this.pulses.find((q) => q.u < 0);
+    if (p) { p.u = 0; p.mesh.visible = true; }
+  }
+  /** The point at distance d along the conduit path. */
+  private along(d: number, out: THREE.Vector3): THREE.Vector3 {
+    for (let i = 1; i < this.path.length; i++) {
+      const a = this.path[i - 1], b = this.path[i], l = a.distanceTo(b);
+      if (d <= l || i === this.path.length - 1) return out.lerpVectors(a, b, Math.min(1, d / l));
+      d -= l;
+    }
+    return out.copy(this.path[0]);
   }
 
   /** The strand and its data vanish at once (it keeps its target). */

@@ -28,7 +28,7 @@ import * as THREE from 'three';
 import { GEN, ROLE, at, box, cyl, joint, strut } from './kit';
 import { Tower3D, turn, wrap } from './core';
 import { Tesseract } from './tesseract';
-import { Inspector } from './inspector';
+import { Inspector, POD_R } from './inspector';
 import { Throttler } from './throttler';
 
 const CELL = 0.04; // nominal size: spins out to ~0.077 radius
@@ -920,7 +920,7 @@ export class PanopticonBlockout extends Inspector {
     for (const th of [60, 180, 300].map((d) => (d * Math.PI) / 180)) {
       // the pod posts grow into three arms, out, straight, then in; their heads are the projectors that cast the eye
       const u = (rad: number, y: number) => new THREE.Vector3(Math.sin(th) * rad, y, Math.cos(th) * rad);
-      const p0 = u(0.32, 0.2), p1 = u(0.45, 0.26), p2 = u(0.45, eye.y - 0.06), p3 = u(0.32, eye.y + 0.04);
+      const p0 = u(POD_R, 0.2), p1 = u(0.5, 0.27), p2 = u(0.5, eye.y - 0.06), p3 = u(0.36, eye.y + 0.04);
       r.add(joint(strut(p0, p1, 0.016, GEN.armor)), joint(strut(p1, p2, 0.018, GEN.armor)), joint(strut(p2, p3, 0.016, GEN.armor)));
       const out = u(0.019, 0);
       r.add(joint(strut(p1.clone().add(out).setY(p1.y + 0.03), p2.clone().add(out).setY(p2.y - 0.04), 0.004, lit)));
