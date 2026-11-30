@@ -183,9 +183,23 @@ export class Inspector extends Tower3D {
       joint(at(box(0.011, upH - 0.02, 0.008, trimMat, 0.002), 0, y + 0.01, upR - 0.001, r)); // the data conduit continues up
       y += upH; upTop = y;
     }
+    let spR = 0, spBase = 0;
+    if (apex) { // IV: a third stage telescopes out, a slender watchtower spire with lit watch slits up its faces
+      spR = 0.125; spBase = y; const spH = 0.17;
+      joint(at(hexX(spR + 0.012, 0.012, GEN.trim), 0, y, 0, r));
+      at(hexX(spR, spH, GEN.armor), 0, y, 0, r);
+      joint(at(hexX(spR + 0.003, 0.008, GEN.trim), 0, y + spH - 0.011, 0, r));
+      for (const k of [0, 1, 4, 5]) {
+        const face = this.face(spR, k, y, r);
+        for (const sx of [-0.026, 0.026]) joint(at(box(0.012, 0.11, 0.004, ventMat, 0.001), sx, 0.03, 0.001, face));
+      }
+      this.conduits(spR, y, spH, trimMat);
+      joint(at(box(0.011, spH - 0.02, 0.008, trimMat, 0.002), 0, y + 0.01, spR - 0.001, r));
+      y += spH; upTop = y;
+    }
     // the path a read takes from the head down to the bay
     this.path = T === 3
-      ? [new THREE.Vector3(0, upTop, upR + 0.006), new THREE.Vector3(0, cTop + 0.01, upR + 0.006), new THREE.Vector3(0, cTop, lowR + 0.006), new THREE.Vector3(0, lowY + 0.08, lowR + 0.006)]
+      ? [...(apex ? [new THREE.Vector3(0, upTop, spR + 0.006), new THREE.Vector3(0, spBase + 0.01, spR + 0.006)] : []), new THREE.Vector3(0, apex ? spBase : upTop, upR + 0.006), new THREE.Vector3(0, cTop + 0.01, upR + 0.006), new THREE.Vector3(0, cTop, lowR + 0.006), new THREE.Vector3(0, lowY + 0.08, lowR + 0.006)]
       : [new THREE.Vector3(0, cTop, lowR + 0.006), new THREE.Vector3(0, lowY + 0.08, lowR + 0.006)];
     this.pathLen = 0;
     for (let i = 1; i < this.path.length; i++) this.pathLen += this.path[i].distanceTo(this.path[i - 1]);
@@ -196,7 +210,7 @@ export class Inspector extends Tower3D {
     }
     // Mk II: a heat-sink crown under the head (on the topmost stage, so Mk III's moves up with it)
     if (T >= 2) {
-      const flat = hexFlat(T === 3 ? upR : lowR) - 0.012, inner = 0.072, d = flat - inner;
+      const flat = hexFlat(apex ? spR + 0.02 : T === 3 ? upR : lowR) - 0.012, inner = 0.072, d = flat - inner;
       for (let k = 0; k < 12; k++) {
         const a = (k / 12) * Math.PI * 2 + Math.PI / 12;
         const f = joint(at(box(0.005, 0.064, d, GEN.fin, 0.001), Math.sin(a) * (inner + d / 2), y, Math.cos(a) * (inner + d / 2), r));
@@ -296,31 +310,22 @@ export class Inspector extends Tower3D {
       const c2 = new THREE.Vector3(Math.sin(a) * (lowR * 0.6), lowY + lowH + 0.004, Math.cos(a) * (lowR * 0.6));
       const c1 = c0.clone().lerp(c2, 0.5).setY(lowY + CAB_H + 0.03);
       r.add(joint(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([c0, c1, c2]), 16, 0.011, 8), GEN.rubber)));
-      if (deg === 270) antenna = new THREE.Vector3(Math.sin(a) * (cabR + 0.02), lowY + CAB_H + 0.012, Math.cos(a) * (cabR + 0.02) - 0.045);
-    }
-    /* --------------------------------------------- IV: the observation gallery */
-    // Panopticon is the watchtower: a wide octagonal gallery rings the top of the upper stage, resting on
-    // the two cabinets and braced back to the stage, its parapet a ring of lit watch slits
-    if (apex) {
-      const gY = lowY + CAB_H + 0.012, gR = 0.31, gH = 0.026, wallH = 0.055;
-      joint(at(prism(8, gR, gH, GEN.armor), 0, gY, 0, r));
-      joint(at(prism(8, gR + 0.004, 0.006, GEN.trim), 0, gY + gH - 0.008, 0, r));
-      const ap = gR * Math.cos(Math.PI / 8), len = 2 * gR * Math.sin(Math.PI / 8);
-      for (let k = 0; k < 8; k++) {
-        const a = k * 45 * D, w = at(new THREE.Group(), Math.sin(a) * (ap - 0.008), gY + gH, Math.cos(a) * (ap - 0.008), r);
-        w.rotation.y = a;
-        joint(at(box(len * 0.92, wallH, 0.014, GEN.gunmetal, 0.003), 0, 0, 0, w));
-        joint(at(box(len * 0.96, 0.007, 0.018, GEN.trim, 0.002), 0, wallH - 0.004, 0, w));
-        for (const sx of [-1, 1]) joint(at(box(0.016, 0.026, 0.003, studMat, 0.001), sx * len * 0.2, 0.016, 0.0075, w)); // watch slits
-        const post = joint(at(box(0.02, wallH + 0.014, 0.02, GEN.armor, 0.003), Math.sin(a + 22.5 * D) * gR * 0.985 - Math.sin(a) * (ap - 0.008), -0.002, Math.cos(a + 22.5 * D) * gR * 0.985 - Math.cos(a) * (ap - 0.008), w));
-        post.rotation.y = 22.5 * D;
+      let capY = CAB_H + 0.012;
+      if (apex) { // IV: a second rack module stacks on each cabinet, with its own card slots and exhaust fan
+        const mW = CAB_W * 0.86, mD = CAB_D * 0.86, mH = 0.17, mY = CAB_H + 0.012;
+        joint(at(box(mW, mH, mD, GEN.armor, 0.008), 0, mY, -0.004, g));
+        joint(at(box(mW + 0.01, 0.012, mD + 0.01, GEN.trim, 0.003), 0, mY + mH - 0.006, -0.004, g));
+        joint(at(box(0.004, mH - 0.05, mD - 0.02, GEN.darkGlass, 0.001), fx * (mW / 2 + 0.001), mY + 0.03, -0.004, g));
+        for (let k = 0; k < 2; k++) {
+          const mat = new THREE.MeshStandardMaterial({ color: '#0b0f14', emissive: col.clone(), emissiveIntensity: 0.2, metalness: 0, roughness: 0.4 });
+          joint(at(box(0.004, mH - 0.07, 0.01, mat, 0.001), fx * (mW / 2 + 0.003), mY + 0.04, -0.016 + k * 0.024, g));
+          this.cards.push({ mat, v: 0, idle: 0.7 });
+        }
+        joint(at(new THREE.Mesh(new THREE.CircleGeometry(0.026, 20).rotateX(-Math.PI / 2), ventMat), 0, mY + mH + 0.0065, -0.004, g));
+        joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.004, 6, 24).rotateX(Math.PI / 2), GEN.trim), 0, mY + mH + 0.007, -0.004, g));
+        capY = mY + mH + 0.012;
       }
-      // brackets from the upper stage out under the gallery (between the cabinets and the arms)
-      for (const deg of [0, 120, 240]) {
-        const a = deg * D;
-        r.add(joint(strut(new THREE.Vector3(Math.sin(a) * 0.15, gY - 0.09, Math.cos(a) * 0.15), new THREE.Vector3(Math.sin(a) * 0.27, gY - 0.002, Math.cos(a) * 0.27), 0.011, GEN.gunmetal)));
-      }
-      antenna = new THREE.Vector3(Math.sin(240 * D) * (ap - 0.01), gY + gH + wallH, Math.cos(240 * D) * (ap - 0.01));
+      if (deg === 270) antenna = new THREE.Vector3(Math.sin(a) * (cabR + 0.02), lowY + capY, Math.cos(a) * (cabR + 0.02) - 0.045);
     }
     /* ----------------------------------------------------------- antenna */
     if (antenna) {
