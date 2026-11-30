@@ -909,30 +909,90 @@ export class BreachBlockout extends RemoteRailgun { constructor() { super(2); } 
 /* ================================================== Inspector IV · Panopticon */
 
 
-/** Panopticon block-out: Inspector III whose pod posts grow into three arms, out, straight, then in, framing the halo. */
+/**
+ * Inspector IV · Panopticon: Inspector III whose radar posts grow into three arms, out, straight, then in;
+ * their heads are the projectors that cast the large eye. The arms carry the data: every read runs from the
+ * eye down the arm nearest its target, through a processing module at the upper elbow, down the post's brace
+ * into the housing, and on down the conduit to the cards. With a swarm in range all three arms work at once.
+ * Armored footings anchor the posts into the foot.
+ */
 export class PanopticonBlockout extends Inspector {
+  private arms: { th: number; path: THREE.Vector3[]; len: number }[] = [];
+  private armPulses: { m: THREE.Mesh; arm: number; u: number }[] = [];
+  private modules: THREE.MeshStandardMaterial[] = [];
   constructor() {
-    super(3, true); // the large eye in its crown
+    super(3, true);
     const r = this.root;
     const eye = this.eyeCenter;
     const lit = new THREE.MeshStandardMaterial({ color: ROLE.dmg, emissive: ROLE.dmg, emissiveIntensity: 1.6 });
     const beamMat = new THREE.MeshBasicMaterial({ color: ROLE.dmg.clone().multiplyScalar(1.2), transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false });
+    const plinthTop = 0.065;
     for (const th of [60, 180, 300].map((d) => (d * Math.PI) / 180)) {
-      // the pod posts grow into three arms, out, straight, then in; their heads are the projectors that cast the eye
       const u = (rad: number, y: number) => new THREE.Vector3(Math.sin(th) * rad, y, Math.cos(th) * rad);
       const p0 = u(POD_R, 0.2), p1 = u(0.5, 0.27), p2 = u(0.5, eye.y - 0.06), p3 = u(0.36, eye.y + 0.04);
       r.add(joint(strut(p0, p1, 0.016, GEN.armor)), joint(strut(p1, p2, 0.018, GEN.armor)), joint(strut(p2, p3, 0.016, GEN.armor)));
-      const out = u(0.019, 0);
-      r.add(joint(strut(p1.clone().add(out).setY(p1.y + 0.03), p2.clone().add(out).setY(p2.y - 0.04), 0.004, lit)));
-      for (const p of [p1, p2]) { const k = joint(at(box(0.045, 0.045, 0.045, GEN.gunmetal, 0.008), p.x, p.y - 0.0225, p.z, r)); k.rotation.y = th; }
+      // the data line along all three segments, on the arm's outer side
+      const out = u(0.02, 0), up = new THREE.Vector3(0, 0.014, 0);
+      r.add(joint(strut(p0.clone().add(up), p1.clone().add(up), 0.004, lit)), joint(strut(p1.clone().add(out).setY(p1.y + 0.03), p2.clone().add(out).setY(p2.y - 0.05), 0.004, lit)), joint(strut(p2.clone().add(up), p3.clone().add(up), 0.004, lit)));
+      // lower elbow: a knuckle; upper elbow: a processing module with lit card slots
+      joint(at(box(0.05, 0.05, 0.05, GEN.gunmetal, 0.008), p1.x, p1.y - 0.025, p1.z, r)).rotation.y = th;
+      const mod = at(new THREE.Group(), p2.x, p2.y - 0.06, p2.z, r); mod.rotation.y = th;
+      joint(at(box(0.07, 0.1, 0.07, GEN.armor, 0.008), 0, 0, 0, mod));
+      joint(at(box(0.074, 0.008, 0.074, GEN.trim, 0.002), 0, 0.095, 0, mod));
+      const mm = new THREE.MeshStandardMaterial({ color: '#0b0f14', emissive: ROLE.dmg.clone(), emissiveIntensity: 0.3, metalness: 0, roughness: 0.4 });
+      for (const k of [-1, 0, 1]) joint(at(box(0.008, 0.07, 0.004, mm, 0.001), k * 0.018, 0.015, 0.036, mod));
+      this.modules.push(mm);
+      // projector head and its beam into the eye (it stops at the eye's edge)
       const head = at(new THREE.Group(), p3.x, p3.y, p3.z, r);
       head.lookAt(eye);
       joint(at(box(0.05, 0.04, 0.06, GEN.armor, 0.008), 0, -0.02, 0, head));
       joint(at(cylZ(0.016, 0.006, lit, 16), 0, 0, 0.032, head));
-      // its projection beam into the eye
-      const a = p3.clone(), len = a.distanceTo(eye) - 0.13; // ends at the eye's edge, so the beams don't skewer it
+      const a = p3.clone(), len = a.distanceTo(eye) - 0.13;
       const g = new THREE.CylinderGeometry(0.018, 0.01, len, 16, 1, true); g.translate(0, len / 2, 0);
       const m = new THREE.Mesh(g, beamMat); m.position.copy(a); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), eye.clone().sub(a).normalize()); r.add(m);
+      // an armored footing round the post's base, bolted into the foot
+      const ft = at(new THREE.Group(), Math.sin(th) * POD_R, plinthTop, Math.cos(th) * POD_R, r); ft.rotation.y = th;
+      joint(at(box(0.11, 0.045, 0.11, GEN.gunmetal, 0.008), 0, 0, 0, ft));
+      joint(at(box(0.08, 0.03, 0.08, GEN.armor, 0.006), 0, 0.045, 0, ft));
+      for (const bx of [-1, 1]) for (const bz of [-1, 1]) joint(at(cyl(0.008, 0.008, GEN.trim, 8), bx * 0.042, 0.045, bz * 0.042, ft));
+      joint(at(box(0.004, 0.02, 0.06, lit, 0.001), 0.056, 0.012, 0, ft));
+      // the data's way down: head, upper elbow, lower elbow, post, brace into the housing
+      const brace = u(0.16, this.braceY);
+      const path = [p3.clone().add(up), p2.clone().add(out), p1.clone().add(up), p0.clone().add(up), brace];
+      let L = 0; for (let k = 1; k < path.length; k++) L += path[k].distanceTo(path[k - 1]);
+      this.arms.push({ th, path, len: L });
+    }
+    for (let i = 0; i < 12; i++) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: ROLE.dmg.clone().multiplyScalar(2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      m.visible = false; r.add(m);
+      this.armPulses.push({ m, arm: 0, u: -1 });
+    }
+  }
+  /** A read landed in the eye: it runs down the arm nearest its target before entering the housing. */
+  protected override dataIn(from: THREE.Vector3): void {
+    const l = this.root.worldToLocal(from.clone()), b = Math.atan2(l.x, l.z);
+    let best = 0, bd = 9;
+    this.arms.forEach((a, i) => { const d = Math.abs(Math.atan2(Math.sin(b - a.th), Math.cos(b - a.th))); if (d < bd) { bd = d; best = i; } });
+    const p = this.armPulses.find((q) => q.u < 0);
+    if (p) { p.u = 0; p.arm = best; p.m.visible = true; } else this.sendDown();
+  }
+  protected override animate(dt: number, t: number, targets: THREE.Vector3[]): void {
+    super.animate(dt, t, targets);
+    const v = new THREE.Vector3();
+    for (const mm of this.modules) mm.emissiveIntensity = Math.max(0.3, mm.emissiveIntensity - dt * 2);
+    for (const p of this.armPulses) {
+      if (p.u < 0) continue;
+      const a = this.arms[p.arm];
+      p.u += (dt * 1.1) / a.len;
+      if (p.u >= 1) { p.u = -1; p.m.visible = false; this.sendDown(); continue; }
+      let d = p.u * a.len;
+      for (let k = 1; k < a.path.length; k++) {
+        const l = a.path[k].distanceTo(a.path[k - 1]);
+        if (d <= l || k === a.path.length - 1) { v.lerpVectors(a.path[k - 1], a.path[k], Math.min(1, d / l)); break; }
+        d -= l;
+      }
+      p.m.position.copy(v);
+      if (p.u > 0.2 && p.u < 0.45) this.modules[p.arm].emissiveIntensity = 2.6; // passing through the processing module
     }
   }
 }

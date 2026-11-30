@@ -51,7 +51,7 @@ const SWEEP_SPEED = 2.2;
 
 interface Chunk { glyphs: THREE.Sprite[]; u: number; len: number }
 interface Strand { trace: THREE.Mesh; chunks: Chunk[]; target: THREE.Vector3 | null; at: THREE.Vector3; from: THREE.Vector3; cd: number }
-interface Card { mat: THREE.MeshStandardMaterial; v: number }
+interface Card { mat: THREE.MeshStandardMaterial; v: number; idle?: number }
 interface Pulse { mesh: THREE.Mesh; u: number }
 interface Pod { spin: THREE.Group; slot: THREE.MeshStandardMaterial; yaw: Spring; speed: number; sweep: number }
 
@@ -74,6 +74,8 @@ export class Inspector extends Tower3D {
   private sweep = -1;
   private fan!: THREE.Group;
   private fanSpeed = 2;
+  /** Where the radar posts' braces meet the housing (height); Panopticon's arm data enters there. */
+  protected braceY = 0;
   private readonly apex: boolean;
   private intake = 0;
   private focus = 0;
@@ -124,6 +126,7 @@ export class Inspector extends Tower3D {
     // what the eye reads is processed here: data runs down the conduit on the front corner into a bay of
     // blade cards (front-left face) that light card by card; a fan behind a grille (front-right) cools it
     const lowR = HOUSE_R, lowH = HOUSE_H, lowY = y;
+    this.braceY = lowY + lowH * 0.72;
     at(hexX(lowR, lowH, GEN.armor), 0, y, 0, r);
     joint(at(hexX(lowR + 0.003, 0.008, GEN.trim), 0, y + lowH - 0.011, 0, r));
     joint(at(hexX(lowR + 0.002, 0.006, GEN.rubber), 0, y + 0.03, 0, r)); // panel seam
@@ -196,14 +199,15 @@ export class Inspector extends Tower3D {
       const flat = hexFlat(T === 3 ? upR : lowR) - 0.012, inner = 0.072, d = flat - inner;
       for (let k = 0; k < 12; k++) {
         const a = (k / 12) * Math.PI * 2 + Math.PI / 12;
-        const f = joint(at(box(0.005, 0.026, d, GEN.fin, 0.001), Math.sin(a) * (inner + d / 2), y, Math.cos(a) * (inner + d / 2), r));
+        const f = joint(at(box(0.005, 0.064, d, GEN.fin, 0.001), Math.sin(a) * (inner + d / 2), y, Math.cos(a) * (inner + d / 2), r));
         f.rotation.y = a;
       }
     }
 
     /* --------------------------------------------------------- head + lens */
-    at(cyl(0.065, NECK_H, GEN.trim, 24), 0, y, 0, r);
-    y += NECK_H;
+    const neckH = T === 1 ? NECK_H : 0.075; // Mk II: the head rises on a taller neck, wrapped in cooling fins
+    at(cyl(0.065, neckH, GEN.trim, 24), 0, y, 0, r);
+    y += neckH;
     const headY = y;
     at(cyl(HEAD_R, HEAD_H, GEN.armor, 40), 0, y, 0, r);
     joint(at(ring(HEAD_R, 0.006, GEN.trim), 0, y + HEAD_H, 0, r));
@@ -260,10 +264,43 @@ export class Inspector extends Tower3D {
       }
     }
 
+    /* ------------------------------------------- auxiliary processor cabinets */
+    // Mk II: a tall cabinet bolted to the housing's left face, cabled across to it: reads parsed in the main
+    // bay carry on into its card slots. Mk III: a twin on the right face. The antenna rides the left one.
+    const CAB_H = 0.3, CAB_W = 0.135, CAB_D = 0.09, cabR = hexFlat(lowR) + CAB_D / 2;
+    const cabs = T === 3 ? [270, 90] : T === 2 ? [270] : [];
+    let antenna: THREE.Vector3 | null = null;
+    for (const deg of cabs) {
+      const a = deg * D, g = at(new THREE.Group(), Math.sin(a) * cabR, lowY, Math.cos(a) * cabR, r);
+      g.rotation.y = a;
+      const fx = deg === 270 ? 1 : -1; // which end faces the camera
+      joint(at(box(CAB_W, CAB_H, CAB_D, GEN.armor, 0.008), 0, 0, 0, g));
+      joint(at(box(CAB_W + 0.01, 0.012, CAB_D + 0.01, GEN.trim, 0.003), 0, CAB_H - 0.006, 0, g)); // cap
+      // an exhaust fan in the cap, lit from inside, so the cabinet reads from above
+      joint(at(new THREE.Mesh(new THREE.CircleGeometry(0.03, 20).rotateX(-Math.PI / 2), ventMat), 0, CAB_H + 0.0065, 0, g));
+      joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.004, 6, 24).rotateX(Math.PI / 2), GEN.trim), 0, CAB_H + 0.007, 0, g));
+      for (const k of [-1, 0, 1]) joint(at(box(0.056, 0.003, 0.004, GEN.gunmetal, 0.001), 0, CAB_H + 0.009, k * 0.016, g));
+      joint(at(box(CAB_W + 0.006, 0.006, CAB_D + 0.006, GEN.rubber, 0.002), 0, 0.06, 0, g)); // seam
+      // the front end: a dark window with three lit card slots that light after the main bay
+      joint(at(box(0.004, CAB_H - 0.07, CAB_D - 0.02, GEN.darkGlass, 0.001), fx * (CAB_W / 2 + 0.001), 0.075, 0, g));
+      for (let k = 0; k < 3; k++) {
+        const mat = new THREE.MeshStandardMaterial({ color: '#0b0f14', emissive: col.clone(), emissiveIntensity: 0.2, metalness: 0, roughness: 0.4 });
+        joint(at(box(0.004, CAB_H - 0.1, 0.01, mat, 0.001), fx * (CAB_W / 2 + 0.003), 0.09, -0.024 + k * 0.024, g));
+        this.cards.push({ mat, v: 0, idle: 0.7 });
+      }
+      // the outer face: vent slats and four bolts
+      for (let k = 0; k < 4; k++) joint(at(box(0.09, 0.008, 0.004, GEN.rubber, 0.001), 0, 0.1 + k * 0.03, CAB_D / 2 + 0.001, g));
+      for (const bx of [-1, 1]) for (const by of [0.02, CAB_H - 0.03]) joint(at(cyl(0.007, 0.006, GEN.trim, 8), bx * 0.05, by, CAB_D / 2, g)).rotation.x = Math.PI / 2;
+      // the cable bundle arching from the cabinet's cap to the housing's top
+      const c0 = new THREE.Vector3(Math.sin(a) * (cabR + 0.01), lowY + CAB_H + 0.006, Math.cos(a) * (cabR + 0.01));
+      const c2 = new THREE.Vector3(Math.sin(a) * (lowR * 0.6), lowY + lowH + 0.004, Math.cos(a) * (lowR * 0.6));
+      const c1 = c0.clone().lerp(c2, 0.5).setY(lowY + CAB_H + 0.03);
+      r.add(joint(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([c0, c1, c2]), 16, 0.011, 8), GEN.rubber)));
+      if (deg === 270) antenna = new THREE.Vector3(Math.sin(a) * (cabR + 0.02), lowY + CAB_H + 0.012, Math.cos(a) * (cabR + 0.02) - 0.045);
+    }
     /* ----------------------------------------------------------- antenna */
-    if (T >= 2) {
-      const a = 240 * D, ar = lowR * 0.88;
-      const ax = Math.sin(a) * ar, az = Math.cos(a) * ar, ay = lowY + lowH;
+    if (antenna) {
+      const { x: ax, y: ay, z: az } = antenna;
       at(cyl(0.012, 0.012, GEN.trim, 12), ax, ay, az, r);
       at(cyl(0.007, 0.13, GEN.gunmetal, 8), ax, ay + 0.012, az, r);
       let tip = ay + 0.142;
@@ -447,7 +484,7 @@ export class Inspector extends Tower3D {
           g.position.lerpVectors(st.at, st.from, u).y += 0.012; // rides the strand as the packet moves
           (g.material as THREE.SpriteMaterial).opacity = Math.sin(u * Math.PI) * 0.9;
         });
-        if (c.u - 3 * (0.075 / c.len) >= 1) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); this.intake = Math.min(1, this.intake + (this.apex ? 0.12 : 0.22)); this.sendDown(); }
+        if (c.u - 3 * (0.075 / c.len) >= 1) { c.u = -1; c.glyphs.forEach((g) => (g.visible = false)); this.intake = Math.min(1, this.intake + (this.apex ? 0.12 : 0.22)); this.dataIn(st.target!); }
       }
     }
     // the processor: each read runs down the conduit as a pulse, then lights the cards one after another
@@ -466,7 +503,7 @@ export class Inspector extends Tower3D {
       this.cards.forEach((c, i) => { if (prev <= i && this.sweep > i) c.v = 1; });
       if (this.sweep > this.cards.length) this.sweep = -1;
     }
-    for (const c of this.cards) { c.v = Math.max(0, c.v - dt * 1.6); c.mat.emissiveIntensity = 0.25 + c.v * 2.4 + this.alert * 0.2; }
+    for (const c of this.cards) { c.v = Math.max(0, c.v - dt * 1.6); c.mat.emissiveIntensity = (c.idle ?? 0.25) + c.v * 2.4 + this.alert * 0.2; }
     // the fan idles slowly and spins up with the load
     const fanWant = 2.5 + this.alert * 4 + this.intake * 22;
     this.fanSpeed += (fanWant - this.fanSpeed) * Math.min(1, dt * 1.5);
@@ -477,8 +514,10 @@ export class Inspector extends Tower3D {
     this.lensMat.emissiveIntensity += this.intake * 0.8;
   }
 
-  /** A read has landed in the eye: send it down the conduit to the card bay. */
-  private sendDown(): void {
+  /** A read has landed in the eye (from this target): by default it goes straight down the conduit. */
+  protected dataIn(_from: THREE.Vector3): void { this.sendDown(); }
+  /** Send a read down the conduit to the card bay. */
+  protected sendDown(): void {
     const p = this.pulses.find((q) => q.u < 0);
     if (p) { p.u = 0; p.mesh.visible = true; }
   }
