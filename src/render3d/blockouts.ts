@@ -695,8 +695,13 @@ export class RemoteRailgun extends Blockout {
   private railMat = driven(0.15);
   private fills: THREE.Mesh[] = [];
   private fillMat = new THREE.MeshBasicMaterial({ color: ROLE.area.clone().lerp(new THREE.Color('#ffffff'), 0.35), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false });
+  /** Remote I's loader: the family's arm on a post behind the breech, with a wrist ram that lowers the level cradle. */
   private crane = new THREE.Group();
   private craneRam: Ram | null = null;
+  private rArm = new THREE.Group();
+  private rPhi = 0.25;
+  private static readonly ARM_P = new THREE.Vector3(0, 0.22, -0.225);
+  private static readonly ARM_L = 0.185;
   constructor(readonly tier: 1 | 2 = 2) {
     super();
     const T2 = tier === 2, END = (this.END = T2 ? 0.56 : 0.42);
@@ -803,14 +808,20 @@ export class RemoteRailgun extends Blockout {
       joint(at(box(0.04, 0.025, 0.035, GEN.trim, 0.004), 0, 0.045, -0.175, sl)); // the gate the cell drops through
     }
     if (!T2) {
-      // Remote I's loader is a gantry crane over the breech: the breech is closed in behind by the plug and end
-      // blocks, so a swinging arm can't reach in; a hydraulic lift lowers the cradle straight down between the rails
+      // Remote I's loader is the same arm as Sandbox I, II and Cluster I, on a post behind the breech. The breech is
+      // closed in by the plug, the end blocks and the base coil, so the arm swings forward only until it's level over
+      // the breech, and a hydraulic wrist ram lowers the cradle (kept level) straight down between the rails
       // (Breach's magazine replaces it)
-      const gz = -0.04;
-      for (const sx of [-1, 1]) joint(at(box(0.02, 0.31, 0.03, GEN.gunmetal, 0.004), sx * 0.1, 0.05, gz, sl));
-      joint(at(box(0.24, 0.024, 0.04, GEN.armor, 0.005), 0, 0.36, gz, sl));
-      joint(at(box(0.18, 0.004, 0.006, this.inlay, 0.001), 0, 0.372, gz + 0.021, sl));
-      at(this.crane, 0, 0.3, gz, sl);
+      const P = RemoteRailgun.ARM_P, L = RemoteRailgun.ARM_L;
+      joint(at(box(0.034, P.y + 0.11, 0.036, GEN.gunmetal, 0.004), 0, -0.11, P.z, sl)); // the post
+      joint(at(cylX(0.022, 0.06, GEN.trim, 16), 0, P.y, P.z, sl));
+      joint(at(cylX(0.012, 0.064, this.inlay, 12), 0, P.y, P.z, sl));
+      at(this.rArm, P.x, P.y, P.z, sl);
+      for (const x of [-0.018, 0.018]) joint(at(box(0.018, L, 0.03, GEN.armor, 0.004), x, 0, 0, this.rArm));
+      joint(at(box(0.004, L * 0.8, 0.004, this.inlay, 0.001), 0, L * 0.1, 0.015, this.rArm));
+      joint(at(cylX(0.016, 0.05, GEN.trim, 12), 0, L, 0, this.rArm)); // the wrist knuckle
+      // the cradle: a base plate and two emitter jaws, hanging level from the wrist ram
+      at(this.crane, 0, P.y, P.z, sl);
       joint(at(box(0.19, 0.012, 0.05, GEN.trim, 0.003), 0, 0, 0, this.crane));
       for (const sx of [-1, 1]) {
         joint(at(box(0.016, 0.1, 0.042, GEN.armor, 0.004), sx * 0.078, -0.1, 0, this.crane));
@@ -826,7 +837,12 @@ export class RemoteRailgun extends Blockout {
     this.slide.position.z = -this.recoil;
     this.lift.set(this.liftA, pitched(this.axis, this.pitch, 0, -0.13, 0.13));
     this.rammer?.set(new THREE.Vector3(0, -0.025, -0.31), new THREE.Vector3(0, -0.025, this.block.position.z - 0.025));
-    this.craneRam?.set(new THREE.Vector3(0, 0.36, -0.04), new THREE.Vector3(0, this.crane.position.y + 0.012, -0.04));
+    if (this.craneRam) {
+      const P = RemoteRailgun.ARM_P, L = RemoteRailgun.ARM_L, tip = new THREE.Vector3(0, P.y + L * Math.cos(this.rPhi), P.z + L * Math.sin(this.rPhi));
+      this.rArm.rotation.x = this.rPhi;
+      this.crane.position.set(0, Math.min(this.crane.position.y, tip.y - 0.03), tip.z);
+      this.craneRam.set(tip, new THREE.Vector3(0, this.crane.position.y + 0.012, tip.z));
+    }
   }
   protected animate(dt: number, _t: number, targets: THREE.Vector3[]): void {
     // aim: turn, and depress the barrel down onto traffic below it
@@ -849,10 +865,17 @@ export class RemoteRailgun extends Blockout {
     }
     const holdZ = -0.04, cyH = 0.03;
     this.beams.forEach((b) => (b.visible = t >= formAt && t < fireAt));
-    if (!T2) this.crane.position.y = 0.3 - 0.22 * window4(t, 1.0, 1.7, 1.8, 2.4);
+    if (!T2) {
+      // built in the cradle held up on the arm, swung forward until level over the breech, lowered on the wrist ram
+      const P = RemoteRailgun.ARM_P, L = RemoteRailgun.ARM_L;
+      this.rPhi = 0.25 + (Math.PI / 2 - 0.25) * ease(window4(t, 0.8, 1.2, 2.2, 2.7));
+      const tipY = P.y + L * Math.cos(this.rPhi);
+      this.crane.position.y = tipY - 0.03 - 0.14 * window4(t, 1.2, 1.7, 1.8, 2.2);
+      this.crane.position.z = P.z + L * Math.sin(this.rPhi);
+    }
     if (!T2 && t < formAt) { // Remote I: built in the crane's cradle up top, then lowered between the rails
       c.group.visible = true; c.unfold = ease(t / 0.8); c.scale = 0.8 * (t < 1.0 ? 0.15 + 0.85 * ease(t / 1.0) : 1);
-      c.group.position.set(0, this.crane.position.y - 0.05, -0.04);
+      c.group.position.set(0, this.crane.position.y - 0.05, this.crane.position.z);
     } else if (T2 && t < 0.45) c.group.visible = false;
     else if (T2 && t < 0.95) { // a folded cell drops from the magazine through the gate
       const u = ease((t - 0.45) / 0.5);
