@@ -33,12 +33,16 @@ import { DataStream } from './datastream';
 import { Tower3D } from './core';
 
 const D = Math.PI / 180;
-const DRUM_R = 0.17, DRUM_H = 0.12, PLINTH_R = 0.22, PLINTH_H = 0.04, BASE_H = 0.03, FOUND_H = 0.025, ARM_R = 0.255;
+export const DRUM_R = 0.17, DRUM_H = 0.17, PLINTH_R = 0.22, PLINTH_H = 0.04, BASE_H = 0.04, FOUND_H = 0.025, ARM_R = 0.255;
+/** Mk I's lower plinth layer: a rounded square (half-size), kept at every tier. */
+const DECK_S = 0.3, DECK_C = 0.08;
+/** The link pipes and Mk II's buffer tank. */
+const PIPE_R = 0.034, PIPE_X = 0.29, TANK_X = 0.255, TANK_R = 0.06, TANK_H = 0.38;
 const THROAT_R = 0.15, THROAT_D = 0.06;
 const BEZ_R = DRUM_R + 0.004, BEZ_H = 0.02, BEZ_IN = 0.11;
 /** Upper choke stage (Mk III). */
-const UP_R = 0.145, UP_H = 0.026, UP_IN = 0.09, UP_GAP = 0.09;
-const PYL_H = 0.11, RAM_LOW = 0.008, RAM_HIGH = 0.05;
+const UP_R = 0.145, UP_H = 0.026, UP_IN = 0.09, UP_GAP = 0.17;
+const PYL_H = 0.2, RAM_LOW = 0.008, RAM_HIGH = 0.05;
 const TURN = 0.6; // actuator ring travel, radians, open > closed
 /** Irises rest partly closed so the blades read as an iris, not a plain hole. */
 const REST = 0.4;
@@ -108,6 +112,15 @@ export class Throttler extends Tower3D {
   private drop = 0;
   private breath = Math.random() * 6;
   private drift = 0;
+  /** Traffic arriving through the link pipes (lit pulses that slow and space out when throttled). */
+  private pipePulses: { m: THREE.Mesh; side: number; u: number }[] = [];
+  private pipeT = 0;
+  private needle!: THREE.Object3D;
+  private level: THREE.Mesh | null = null;
+  private queue = 0;
+  /** Top of the deck the drive units stand on, and the drum's top (for the apex). */
+  protected deckTop = 0;
+  protected drumTop = 0;
 
   constructor(readonly tier: 1 | 2 | 3) {
     super();
@@ -125,17 +138,20 @@ export class Throttler extends Tower3D {
     let y = 0;
     if (T === 3) this.foundation(trimMat);
     if (T === 3) y = FOUND_H;
-    if (T >= 2) {
-      at(cyl(0.31, BASE_H, GEN.gunmetalDark, 48), 0, y, 0, r);
-      joint(at(ring(0.31, 0.005, GEN.trim, 64), 0, y + BASE_H - 0.004, 0, r));
-      joint(at(ring(0.311, 0.0035, trimMat, 64), 0, y + 0.012, 0, r)); // inlaid light
-      for (let i = 0; i < 16; i++) { // bolted flange
-        const a = (i + 0.5) * 22.5 * D;
-        joint(at(cyl(0.011, 0.007, GEN.trim, 6), Math.sin(a) * 0.285, y + BASE_H, Math.cos(a) * 0.285, r));
-      }
-      y += BASE_H;
+    // Mk I: a rounded-square deck under the round plinth (the drive units stand on it from Mk II)
+    at(this.roundedSquare(DECK_S, DECK_C, BASE_H, GEN.gunmetalDark), 0, y, 0, r);
+    for (let k = 0; k < 4; k++) {
+      const a = k * 90 * D;
+      joint(at(box(0.2, 0.005, 0.004, trimMat, 0.0015), Math.sin(a) * (DECK_S + 0.003), y + 0.016, Math.cos(a) * (DECK_S + 0.003), r)).rotation.y = a;
     }
+    if (T >= 2) for (let k = 0; k < 4; k++) { // Mk II: bolted foot plates for the drive units
+      const a = 45 * D + k * 90 * D, fx = Math.sin(a) * ARM_R, fz = Math.cos(a) * ARM_R;
+      joint(at(box(0.09, 0.008, 0.09, GEN.armor, 0.002), fx, y + BASE_H, fz, r)).rotation.y = a;
+      for (const [bx, bz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) joint(at(cyl(0.007, 0.006, GEN.trim, 8), fx + (bx * Math.cos(a) + bz * Math.sin(a)) * 0.034, y + BASE_H + 0.008, fz + (-bx * Math.sin(a) + bz * Math.cos(a)) * 0.034, r));
+    }
+    y += BASE_H;
     const y0 = y;
+    this.deckTop = y0;
     at(cyl(PLINTH_R, PLINTH_H, GEN.gunmetal, 48), 0, y, 0, r);
     joint(at(ring(PLINTH_R, 0.005, GEN.trim, 64), 0, y + PLINTH_H - 0.004, 0, r));
     joint(at(ring(PLINTH_R + 0.001, 0.004, trimMat, 64), 0, y + 0.014, 0, r)); // inlaid light
@@ -153,15 +169,67 @@ export class Throttler extends Tower3D {
     if (T >= 2) { // vents round the drum (lit at Mk III)
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2 + Math.PI / 16;
-        const v = joint(at(box(0.014, 0.045, 0.006, ventMat, 0.002), Math.sin(a) * (DRUM_R + 0.001), y + 0.045, Math.cos(a) * (DRUM_R + 0.001), r));
+        const v = joint(at(box(0.014, 0.06, 0.006, ventMat, 0.002), Math.sin(a) * (DRUM_R + 0.001), y + 0.085, Math.cos(a) * (DRUM_R + 0.001), r));
         v.rotation.y = a;
       }
     }
     y += DRUM_H;
     const top = y;
+    this.drumTop = top;
     at(annulus(THROAT_R, DRUM_R, GEN.armor), 0, top, 0, r);
     at(wall(THROAT_R, THROAT_D, GEN.gunmetalDark, true), 0, top - THROAT_D, 0, r);
     at(annulus(0, THROAT_R, this.coreMat), 0, top - THROAT_D, 0, r); // the throat glows: where the traffic comes from
+
+    /* ------------------------------------------------- the link, gauge, buffer */
+    // the valve sits on the link: two flanged pipes bring the traffic into the drum from either side
+    const pipeY = drumY + 0.055;
+    for (const sx of [-1, 1]) {
+      const tank = sx < 0 && T >= 2; // Mk II: the left pipe feeds through the buffer tank
+      const x1 = tank ? TANK_X - TANK_R + 0.004 : PIPE_X;
+      const len = x1 - DRUM_R + 0.004;
+      at(this.pipe(PIPE_R, len, GEN.gunmetal), sx * (DRUM_R - 0.004 + len / 2), pipeY, 0, r);
+      joint(at(box(len - 0.03, 0.005, 0.012, trimMat, 0.0015), sx * (DRUM_R + len / 2), pipeY + PIPE_R - 0.001, 0, r)); // lit slot: the traffic inside
+      for (const fx of [DRUM_R + 0.008, x1 - 0.006]) this.flange(sx * fx, pipeY, r);
+      if (!tank) { // an elbow down into the deck
+        at(cyl(PIPE_R, pipeY - y0, GEN.gunmetal, 20), sx * PIPE_X, y0, 0, r);
+        joint(at(cyl(PIPE_R + 0.004, PIPE_R * 2, GEN.gunmetal, 20), sx * PIPE_X, pipeY - PIPE_R, 0, r));
+        joint(at(cyl(0.05, 0.01, GEN.trim, 20), sx * PIPE_X, y0, 0, r));
+      }
+      for (let i = 0; i < 4; i++) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.006, 0.01), new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        m.visible = false; r.add(m);
+        this.pipePulses.push({ m, side: sx, u: -1 });
+      }
+    }
+    if (T >= 2) {
+      // the buffer tank: the queue a rate limiter keeps; its level window fills while throttling and drains after
+      const tx = -TANK_X;
+      at(cyl(TANK_R, TANK_H, GEN.armor, 28), tx, y0, 0, r);
+      joint(at(cyl(TANK_R + 0.008, 0.016, GEN.trim, 28), tx, y0, 0, r));
+      for (const ty of [0.1, 0.24]) joint(at(ring(TANK_R + 0.002, 0.004, GEN.gunmetal, 32), tx, y0 + ty, 0, r));
+      joint(at(ring(TANK_R + 0.003, 0.004, trimMat, 32), tx, y0 + TANK_H - 0.012, 0, r)); // lit band under the dome
+      const dome = joint(at(new THREE.Mesh(new THREE.SphereGeometry(TANK_R, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2), GEN.armor), tx, y0 + TANK_H, 0, r));
+      dome.castShadow = true;
+      joint(at(cyl(0.012, 0.03, GEN.trim, 12), tx, y0 + TANK_H + TANK_R - 0.01, 0, r)); // relief valve
+      joint(at(cyl(0.017, 0.008, padMat, 12), tx, y0 + TANK_H + TANK_R + 0.018, 0, r));
+      // level window on the front: a dark slot with the queue's light rising in it
+      joint(at(box(0.024, TANK_H - 0.07, 0.006, GEN.darkGlass, 0.002), tx, y0 + 0.035, TANK_R - 0.001, r));
+      const lg = new THREE.BoxGeometry(0.016, 1, 0.004); lg.translate(0, 0.5, 0);
+      this.level = at(new THREE.Mesh(lg, padMat), tx, y0 + 0.04, TANK_R + 0.002, r);
+      this.level.scale.y = 0.02;
+      for (let k = 1; k < 5; k++) joint(at(box(0.03, 0.002, 0.004, GEN.trim, 0.0005), tx, y0 + 0.035 + k * (TANK_H - 0.07) / 5, TANK_R + 0.003, r)); // graduations
+    }
+    // the flow gauge on the front: its needle falls as the valve chokes the flow
+    const gauge = at(new THREE.Group(), 0, drumY + 0.07, DRUM_R + 0.004, r);
+    gauge.rotation.x = -0.35;
+    joint(at(box(0.026, 0.03, 0.02, GEN.gunmetal, 0.004), 0, -0.04, -0.004, gauge));
+    joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.014, 28).rotateX(Math.PI / 2), GEN.armor), 0, 0, 0.012, gauge));
+    joint(at(new THREE.Mesh(new THREE.CircleGeometry(0.03, 28), GEN.darkGlass), 0, 0, 0.0195, gauge));
+    joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.003, 6, 28), GEN.trim), 0, 0, 0.019, gauge));
+    for (let k = 0; k <= 6; k++) { const a = -2.2 + (k / 6) * 4.4; joint(at(box(0.002, 0.007, 0.001, padMat, 0.0005), Math.sin(a) * 0.024, Math.cos(a) * 0.024, 0.0205, gauge)).rotation.z = -a; }
+    this.needle = at(new THREE.Group(), 0, 0, 0.021, gauge);
+    joint(at(box(0.003, 0.026, 0.001, GEN.trim, 0.0005), 0, 0.011, 0, this.needle));
+    joint(at(cyl(0.005, 0.003, GEN.trim, 10), 0, 0, 0, this.needle)).rotation.x = Math.PI / 2;
 
     /* ------------------------------------------------------- lower iris */
     this.lower = new Aperture({ n: T === 1 ? 9 : 12, span: T === 1 ? 150 : 130, open: 0.124, closed: 0.016, ro: 0.168, mat: bladeMat });
@@ -308,6 +376,27 @@ export class Throttler extends Tower3D {
     if (this.upper) this.holeU = this.restHole(this.upper);
   }
 
+  private roundedSquare(S: number, C: number, h: number, mat: THREE.Material): THREE.Mesh {
+    const sh = new THREE.Shape();
+    sh.moveTo(-S + C, -S); sh.lineTo(S - C, -S); sh.quadraticCurveTo(S, -S, S, -S + C); sh.lineTo(S, S - C); sh.quadraticCurveTo(S, S, S - C, S);
+    sh.lineTo(-S + C, S); sh.quadraticCurveTo(-S, S, -S, S - C); sh.lineTo(-S, -S + C); sh.quadraticCurveTo(-S, -S, -S + C, -S);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: h - 0.004, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.004, bevelSegments: 2, curveSegments: 6 });
+    g.rotateX(-Math.PI / 2); g.translate(0, 0.002, 0);
+    const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
+    return m;
+  }
+  /** A pipe lying along X, centered on its length. */
+  private pipe(rad: number, len: number, mat: THREE.Material): THREE.Mesh {
+    const g = new THREE.CylinderGeometry(rad, rad, len, 20); g.rotateZ(Math.PI / 2);
+    const m = new THREE.Mesh(g, mat); m.castShadow = true;
+    return m;
+  }
+  /** A bolted pipe flange at x. */
+  private flange(x: number, y: number, parent: THREE.Object3D): void {
+    const g = new THREE.CylinderGeometry(PIPE_R + 0.014, PIPE_R + 0.014, 0.012, 20); g.rotateZ(Math.PI / 2);
+    joint(at(new THREE.Mesh(g, GEN.trim), x, y, 0, parent));
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; const b = new THREE.CylinderGeometry(0.004, 0.004, 0.016, 6); b.rotateZ(Math.PI / 2); joint(at(new THREE.Mesh(b, GEN.gunmetal), x, y + Math.cos(a) * (PIPE_R + 0.008), Math.sin(a) * (PIPE_R + 0.008), parent)); }
+  }
   private restHole(a: Aperture): number { return a.openR - (a.openR - a.closedR) * REST; }
 
   /** Mk III: a rounded-square foundation, corner pads braced up to the drive units, lit side strips. */
@@ -326,7 +415,7 @@ export class Throttler extends Tower3D {
       const s = joint(at(box(0.16, 0.005, 0.004, lit, 0.0015), Math.sin(a) * (S + 0.003), 0.01, Math.cos(a) * (S + 0.003), r));
       s.rotation.y = a;
       // corner pad with a light stud, braced up to the drive unit
-      const c = a + 45 * D, pr = 0.4;
+      const c = a + 45 * D, pr = 0.435;
       const px = Math.sin(c) * pr, pz = Math.cos(c) * pr;
       joint(at(box(0.07, 0.022, 0.07, GEN.armor, 0.006), px, FOUND_H, pz, r)).rotation.y = c; // joint: diagonal, the base ring's bounding box falsely overlaps it
       joint(at(cyl(0.011, 0.005, lit, 14), px, FOUND_H + 0.022, pz, r));
@@ -369,6 +458,27 @@ export class Throttler extends Tower3D {
       this.chamber.u.uMeter.value = this.meter * 0.5;
     }
     this.coreMat.emissiveIntensity += b * 0.3 * (1 - this.alert);
+    // traffic arriving through the pipes: brisk and close together when idle, slow and spaced out when throttled
+    this.pipeT -= dt;
+    if (this.pipeT <= 0) {
+      for (const side of [-1, 1]) { const q = this.pipePulses.find((p) => p.side === side && p.u < 0); if (q) { q.u = 0; q.m.visible = true; } }
+      this.pipeT = 0.35 + 0.9 * this.meter;
+    }
+    const pipeY = this.drumTop - DRUM_H + 0.055;
+    for (const p of this.pipePulses) {
+      if (p.u < 0) continue;
+      p.u += dt * (1.6 - 1.1 * this.meter);
+      if (p.u >= 1) { p.u = -1; p.m.visible = false; continue; }
+      const x0 = this.level && p.side < 0 ? TANK_X - TANK_R : PIPE_X;
+      p.m.position.set(p.side * (x0 - (x0 - DRUM_R) * p.u), pipeY + PIPE_R + 0.002, 0);
+    }
+    // the gauge: the needle reads the flow, high when open, falling as the valve chokes it
+    this.needle.rotation.z += ((1.8 - 3.2 * this.meter + 0.06 * Math.sin(t * 3)) - this.needle.rotation.z) * Math.min(1, dt * 3);
+    // the buffer tank fills while throttling (traffic queues) and drains when the valve opens
+    if (this.level) {
+      this.queue += ((near ? 1 : 0.05) - this.queue) * Math.min(1, dt * (near ? 0.35 : 0.6));
+      this.level.scale.y = 0.02 + (TANK_H - 0.08) * this.queue;
+    }
 
     // Mk III: the rams lift the lens heads while throttling
     this.drop += ((near ? 1 : 0) - this.drop) * Math.min(1, dt * 1.1);

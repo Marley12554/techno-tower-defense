@@ -29,7 +29,8 @@ import { GEN, ROLE, at, box, cyl, joint, strut } from './kit';
 import { Tower3D, turn, wrap } from './core';
 import { Tesseract } from './tesseract';
 import { Inspector, POD_R } from './inspector';
-import { Throttler } from './throttler';
+import { ARM_R, FOUND_H, Throttler } from './throttler';
+const D2R = Math.PI / 180;
 
 const CELL = 0.04; // nominal size: spins out to ~0.077 radius
 const ease = (u: number): number => { const k = Math.min(1, Math.max(0, u)); return k * k * (3 - 2 * k); };
@@ -298,8 +299,8 @@ function wireCube(size: number): THREE.LineSegments {
   return m;
 }
 /** A glow this tower drives itself (charging capacitors, firing coils), not the alert blend. */
-function driven(intensity: number): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color: '#0d1d1a', emissive: ROLE.area, emissiveIntensity: intensity, roughness: 0.5 });
+function driven(intensity: number, role: THREE.Color = ROLE.area): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: role === ROLE.area ? '#0d1d1a' : '#15111f', emissive: role, emissiveIntensity: intensity, roughness: 0.5 });
 }
 /** A ring around the z axis (a coil), centered at its own origin. */
 function coil(r: number, tube: number, mat: THREE.Material): THREE.Mesh {
@@ -1022,48 +1023,74 @@ export class PanopticonBlockout extends Inspector {
 
 /* ===================================================== Throttler IV · Deadlock */
 
-/** Deadlock block-out: Throttler III with lock towers carrying a crown, and deadbolts that slam into the lens heads. */
+/**
+ * Throttler IV · Deadlock: Grind (malware slows further the longer it stays in the field, toward a crawl,
+ * never a stop). Four lock towers stand on the foundation's corner pads, each carrying a big vertical brake
+ * disc on its outer face, on an axle through the tower coupled by a shaft into its pylon (the iris drive train). The discs turn with the traffic; while
+ * hostiles stay in the field the calipers clamp harder and harder, the discs slow, and the heat builds
+ * in their rims as a steady glow: the grind, made visible. They stay below the lens heads, so the
+ * falling light still pours out over the range.
+ */
 export class DeadlockBlockout extends Throttler {
-  private bolts: THREE.Object3D[] = [];
-  private lt = 0;
+  private discs: { spin: THREE.Group; pads: THREE.Object3D[] }[] = [];
+  private rimMat = driven(0.2, ROLE.sup);
+  private lockMat = driven(0.4, ROLE.sup);
+  private grind = 0;
+  private turn = 0;
   constructor() {
     super(3);
-    const r = this.root;
-    const rams = (this as unknown as { rams: { head: THREE.Object3D; base: number }[] }).rams;
-    const lit = new THREE.MeshStandardMaterial({ color: ROLE.sup, emissive: ROLE.sup, emissiveIntensity: 1.6 });
-    const tops: THREE.Vector3[] = [];
-    for (const { head, base } of rams) {
-      const g = head.parent!;
-      const uH = base - 0.12, crown = base + 0.05 + 0.1;
-      // a lock tower beside the pylon, from the drive upright to the crown
-      at(box(0.04, crown - uH, 0.05, GEN.armor, 0.006), 0.07, uH, 0, g);
-      joint(at(box(0.006, crown - uH - 0.04, 0.004, lit, 0.001), 0.07, uH + 0.02, 0.026, g));
-      // the deadbolt housing at the lifted head's height, and the bolt
-      const hy = base + 0.05 + 0.012;
-      joint(at(box(0.034, 0.034, 0.05, GEN.gunmetal, 0.005), 0.045, hy - 0.004, 0, g));
-      const bolt = at(new THREE.Group(), 0.05, hy + 0.006, 0, g);
-      joint(at(box(0.03, 0.014, 0.016, GEN.trim, 0.003), 0, 0, 0, bolt));
-      this.bolts.push(bolt);
-      const p = new THREE.Vector3(0.07, crown, 0);
-      g.updateMatrix(); p.applyMatrix4(g.matrix);
-      tops.push(p);
-    }
-    // the crown: heavy beams joining the four lock towers
-    for (let k = 0; k < tops.length; k++) {
-      const a = tops[k], b = tops[(k + 1) % tops.length];
-      const m = joint(new THREE.Mesh(new THREE.BoxGeometry(a.distanceTo(b) + 0.05, 0.035, 0.04), GEN.armor));
-      m.position.copy(a).add(b).multiplyScalar(0.5); m.position.y += 0.0175;
-      m.rotation.y = Math.atan2(-(b.z - a.z), b.x - a.x);
-      m.castShadow = true; r.add(m);
-      const s = joint(new THREE.Mesh(new THREE.BoxGeometry(a.distanceTo(b) - 0.04, 0.005, 0.042), lit));
-      s.position.copy(m.position); s.position.y += 0.005; s.rotation.y = m.rotation.y; r.add(s);
+    const r = this.root, padTop = FOUND_H + 0.022, top = 0.52, dR = 0.492, dY = 0.41, DR = 0.092;
+    for (let k = 0; k < 4; k++) {
+      const c = 45 * D2R + k * 90 * D2R; // the diagonals
+      const g = at(new THREE.Group(), Math.sin(c) * 0.435, 0, Math.cos(c) * 0.435, r);
+      g.rotation.y = c; // local +Z points outward
+      // the lock tower
+      joint(at(box(0.066, top - padTop, 0.066, GEN.armor, 0.008), 0, padTop, 0, g));
+      joint(at(box(0.072, 0.012, 0.072, GEN.trim, 0.003), 0, top - 0.006, 0, g));
+      joint(at(box(0.08, 0.02, 0.08, GEN.gunmetal, 0.004), 0, padTop, 0, g));
+      joint(at(box(0.008, top - padTop - 0.09, 0.004, this.lockMat, 0.001), 0, padTop + 0.04, 0.034, g)); // status strip
+      for (const sx of [-1, 1]) joint(at(box(0.012, 0.16, 0.01, GEN.gunmetal, 0.002), sx * 0.024, padTop + 0.05, 0.035, g)); // ribs
+      // the brake disc on the tower's outer face, on an axle through the tower
+      const hub = at(new THREE.Group(), 0, dY, dR - 0.435, g);
+      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.13, 16).rotateX(Math.PI / 2), GEN.trim), 0, 0, -0.06, hub));
+      const spin = at(new THREE.Group(), 0, 0, 0, hub);
+      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(DR, DR, 0.014, 40).rotateX(Math.PI / 2), GEN.gunmetal), 0, 0, 0, spin));
+      joint(at(new THREE.Mesh(new THREE.TorusGeometry(DR - 0.004, 0.004, 6, 48), this.rimMat), 0, 0, 0.007, spin)); // the rim, where the heat builds
+      joint(at(new THREE.Mesh(new THREE.TorusGeometry(DR - 0.004, 0.004, 6, 48), this.rimMat), 0, 0, -0.007, spin));
+      for (let n = 0; n < 8; n++) { // vent slots, so the spin reads
+        const a = (n / 8) * Math.PI * 2, sl = joint(at(box(0.008, 0.026, 0.016, GEN.rubber, 0.001), Math.sin(a) * 0.045, Math.cos(a) * 0.045 - 0.013, 0, spin));
+        sl.rotation.z = -a; sl.position.set(Math.sin(a) * 0.045, Math.cos(a) * 0.045, 0);
+      }
+      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 16).rotateX(Math.PI / 2), GEN.armor), 0, 0, 0, spin));
+      // the caliper straddling the disc's top edge, bracketed to the tower, with two pads that clamp
+      const cal = at(new THREE.Group(), 0, dY + DR - 0.012, dR - 0.435, g);
+      joint(at(box(0.05, 0.028, 0.05, GEN.armor, 0.006), 0, 0.012, 0, cal));
+      joint(at(box(0.03, 0.03, 0.05, GEN.gunmetal, 0.004), 0, 0.02, -0.05, cal)); // bracket back to the tower
+      const pads: THREE.Object3D[] = [];
+      for (const sz of [-1, 1]) {
+        const pad = at(new THREE.Group(), 0, 0, sz * 0.02, cal);
+        joint(at(box(0.04, 0.03, 0.008, GEN.trim, 0.002), 0, -0.014, 0, pad));
+        pads.push(pad);
+      }
+      // the coupling shaft from the disc's hub into the pylon: the brake acts on the iris drive train
+      const s0 = new THREE.Vector3(Math.sin(c) * 0.4, dY, Math.cos(c) * 0.4), s1 = new THREE.Vector3(Math.sin(c) * (ARM_R + 0.02), dY, Math.cos(c) * (ARM_R + 0.02));
+      r.add(joint(strut(s0, s1, 0.011, GEN.gunmetal)));
+      r.add(joint(strut(s0.clone().setY(dY + 0.012), s1.clone().setY(dY + 0.012), 0.003, this.lockMat)));
+      this.discs.push({ spin, pads });
     }
   }
   protected override animate(dt: number, t: number, targets: THREE.Vector3[]): void {
     super.animate(dt, t, targets);
-    // placeholder cycle (Deadlock's mechanic is open): the deadbolts slam into the lens heads, hold, and draw back
-    this.lt = (this.lt + dt) % 4;
-    const lock = window4(this.lt, 1.0, 1.08, 1.85, 2.15);
-    for (const b of this.bolts) b.position.x = 0.05 - 0.028 * lock;
+    // Grind: while hostiles stay in the field the brakes clamp harder; it eases off once the field is clear
+    const near = targets.length > 0;
+    this.grind = near ? Math.min(1, this.grind + dt * 0.18) : Math.max(0, this.grind - dt * 0.5);
+    const g = this.grind;
+    this.turn += dt * (near ? 3.2 * (1 - 0.88 * g) : 0.9); // the discs turn with the traffic, slowing as it grinds
+    for (const d of this.discs) {
+      d.spin.rotation.z = this.turn;
+      d.pads.forEach((p, i) => (p.position.z = (i ? 1 : -1) * (0.02 - 0.0095 * Math.min(1, g * 1.6))));
+    }
+    this.rimMat.emissiveIntensity = 0.2 + 2.4 * g * g; // heat builds in the rims
+    this.lockMat.emissiveIntensity = 0.4 + 1.4 * g;
   }
 }
