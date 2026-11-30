@@ -170,7 +170,7 @@ export class Inspector extends Tower3D {
           const a = (i / 3) * Math.PI * 2 + 30 * D;
           joint(at(box(0.016, 0.018, 0.016, studMat, 0.003), Math.sin(a) * (HEAD_R + 0.014), headY + HEAD_H * 0.45 + 0.008, Math.cos(a) * (HEAD_R + 0.014), r));
         }
-        this.haloY = y + 0.15;
+        this.haloY = eyeY + (apex ? 0.15 : 0.09); // a halo sits above the head: above the eye and its lashes or rays
         this.halo = at(new THREE.Group(), 0, this.haloY, 0, r);
         const hot = col.clone().multiplyScalar(1.6);
         const core = new THREE.MeshBasicMaterial({ color: hot, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });

@@ -5,9 +5,9 @@
  *
  * The eye itself matures tier by tier (the same eye further along in time, nothing bolted round it):
  *   I   a small plain almond, a hollow iris ring, a pupil
- *   II  the corners sweep out into wings; the iris fills in, fibrous
- *   III a second lid layer round the first with bold lashes top and bottom; a bright segmented
- *       ring turns inside the iris
+ *   II  a second, larger lid layer round the first; the iris fills in, fibrous
+ *   III bold lashes radiate off the lid layer top and bottom; a bright segmented ring turns
+ *       inside the iris
  *   IV  a third layer and a sunburst of long rays all round, diamond nodes, a counter-turning
  *       ring, a calm light in the pupil, a soft aura
  *
@@ -33,14 +33,6 @@ float almond(vec2 p, float w, float h) {
   float d = (1.0 - h * h) / (2.0 * h), R = h + d;
   return min(R - length(p - vec2(0.0, -d)), R - length(p - vec2(0.0, d))) * w;
 }
-/** A swept wing flicking up and out from the almond's corner (x from x0, length L, rise k). */
-float wing(vec2 p, float x0, float L, float k, float w) {
-  float ax = abs(p.x), u = ax - x0;
-  float f = k * u * u, slope = 2.0 * k * u;
-  float dist = abs(p.y - f) / sqrt(1.0 + slope * slope);
-  float along = step(0.0, u) * smoothstep(L, L * 0.55, u);  // tapers off at its tip
-  return line(dist, w * (1.0 - 0.6 * clamp(u / L, 0.0, 1.0))) * along;
-}
 void main() {
   float t2 = step(1.5, uTier), t3 = step(2.5, uTier), t4 = step(3.5, uTier);
   // the plane is wider than the almond; p is in almond units (x: -1..1), the same scale across and up
@@ -53,17 +45,15 @@ void main() {
   /* ------------------------------------------------- the eye's shape, by tier */
   // I: a plain almond
   float shape = line(e, 0.07) + 0.4 * exp(-max(-e, 0.0) * 9.0) * outside;
-  // II: the corners sweep out into wings (it gains definition)
-  shape += t2 * wing(p, 0.97, 0.5 + 0.15 * t3, 1.1 - 0.35 * t4, 0.055); // IV: flatter, so they never read as horns
-  // III: a second, larger lid layer round the first, with bold lashes radiating off it top and bottom
+  // II: a second, larger lid layer round the first; III: bold lashes radiating off it top and bottom
   float e2 = almond(p, 1.2, h + 0.17);
-  shape += t3 * line(e2, 0.045) * smoothstep(1.24, 1.12, abs(p.x));
+  shape += t2 * line(e2, 0.045);
   float nl = 14.0, lf = fract(pa / TAU * nl);
   float lash = smoothstep(0.0, 0.08, lf) * smoothstep(0.42, 0.3, lf) * smoothstep(0.35, 0.55, up);
   shape += t3 * (1.0 - t4) * lash * smoothstep(-0.02, 0.0, -e2) * smoothstep(-0.2, -0.13, e2);
   // IV: a third layer and a sunburst of long rays all round (the radiant, all-seeing eye), diamond nodes
   float e3 = almond(p, 1.42, h + 0.36);
-  shape += t4 * 0.8 * line(e3, 0.035) * smoothstep(1.46, 1.34, abs(p.x));
+  shape += t4 * 0.8 * line(e3, 0.035);
   float nr = 32.0, rf = fract(pa / TAU * nr), longRay = step(0.5, fract(floor(pa / TAU * nr) * 0.5));
   float ray = smoothstep(0.0, 0.1, rf) * smoothstep(0.4, 0.28, rf);
   float reach = mix(0.16, 0.36, longRay);
@@ -118,7 +108,7 @@ export class HoloEye {
   constructor(color: THREE.Color, readonly width: number, readonly tier: 1 | 2 | 3 | 4) {
     this.u.uColor.value.copy(color).multiplyScalar(1.5);
     this.u.uTier.value = tier;
-    const M = this.u.uM.value = [1.25, 1.6, 1.75, 2.15][tier - 1]; // room for the wings, lid layers and rays
+    const M = this.u.uM.value = [1.25, 1.6, 1.75, 2.15][tier - 1]; // room for the lid layers, lashes and rays
     const w = (width * M) / 1.25;
     const g = new THREE.PlaneGeometry(w, w * this.u.uAspect.value);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
