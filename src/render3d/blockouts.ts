@@ -430,8 +430,9 @@ export class SandboxMortar extends Blockout {
         for (let k = 0; k < 3; k++) joint(at(box(0.003, 0.007, 0.085, this.coilMat, 0.001), sx * (bw / 2 + 0.004), -0.03 + k * 0.02, -0.07, g));
       }
       at(cylZ(r, L, GEN.gunmetal, 28), 0, 0, 0.02 + L / 2, g);
-      joint(at(cylZ(r - 0.012, 0.004, GEN.gunmetalDark, 24), 0, 0, 0.02 + L + 0.001, g));
-      if (!mk2) joint(at(cylZ(r + 0.008, 0.025, GEN.trim, 28), 0, 0, 0.02 + L - 0.0125, g)); // muzzle lip
+      // the lip stands 4 mm proud of the barrel's end and the bore sits just in front of it, so no two faces share a plane
+      joint(at(cylZ(r - 0.012, 0.002, GEN.gunmetalDark, 24), 0, 0, 0.02 + L + 0.0055, g));
+      if (!mk2) joint(at(cylZ(r + 0.008, 0.025, GEN.trim, 28), 0, 0, 0.02 + L - 0.0085, g)); // muzzle lip
       else {
         // a slotted armor sleeve with lengthwise cooling fins, recoil cylinders on top, a muzzle brake
         joint(at(cylZ(r + 0.012, L * 0.62, GEN.armor, 28), 0, 0, 0.02 + L * 0.38, g));
@@ -443,7 +444,7 @@ export class SandboxMortar extends Blockout {
         }
         for (const sx of [-1, 1]) joint(at(cylZ(0.015, L * 0.6, GEN.gunmetal, 14), sx * 0.052, r + 0.006, 0.02 + L * 0.36, g));
         // a heavy round muzzle lip with two side vent ports (no square brake over the bore)
-        joint(at(cylZ(r + 0.013, 0.032, GEN.armor, 28), 0, 0, 0.02 + L - 0.016, g));
+        joint(at(cylZ(r + 0.013, 0.032, GEN.armor, 28), 0, 0, 0.02 + L - 0.012, g));
         for (const sx of [-1, 1]) joint(at(box(0.004, 0.018, 0.02, GEN.gunmetalDark, 0.001), sx * (r + 0.014), -0.009, 0.02 + L - 0.016, g));
       }
       top = r; jaw = mk2 ? 0.07 : 0.05; off = mk2 ? 0.07 : 0.05; rest = mk2 ? -1.45 : -1.5;
