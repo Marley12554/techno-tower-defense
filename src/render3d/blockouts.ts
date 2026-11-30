@@ -297,237 +297,256 @@ function halfShell(r: number, len: number, side: 1 | -1, mat: THREE.Material): T
 const DOUBLE_ARMOR = (() => { const m = GEN.armor.clone(); m.side = THREE.DoubleSide; return m; })();
 const DOUBLE_GUN = (() => { const m = GEN.gunmetal.clone(); m.side = THREE.DoubleSide; return m; })();
 
+/**
+ * The loader arm shared by the whole Sandbox line: a cradle with two emitter jaws on an arm that
+ * pivots above the launcher. The cell is built in the cradle where the camera can see it, resting
+ * on top of the machine, and the arm swings over to load it (into a mortar's muzzle, in front of a
+ * pod's ports, down between a railgun's rails).
+ */
+class LoaderArm {
+  readonly arm = new THREE.Group();
+  private A: number;
+  private off: number;
+  private phiLoad: number;
+  private phiRest: number;
+  phi = 0;
+  constructor(parent: THREE.Object3D, readonly P: THREE.Vector3, T: THREE.Vector3, swing: number, jaw: number, off: number, heavy: boolean, inlay: THREE.Material, emit: THREE.Material, postFrom: number) {
+    const d = T.clone().sub(P);
+    this.off = off;
+    this.A = d.length() - off;
+    this.phiLoad = Math.atan2(d.z, d.y);
+    this.phiRest = this.phiLoad - swing;
+    this.phi = this.phiRest;
+    // the post and pivot hub
+    joint(at(box(0.026, P.y - postFrom, 0.032, GEN.gunmetal, 0.004), 0, postFrom, P.z, parent));
+    joint(at(cylX(0.022, 0.06, GEN.trim, 16), 0, P.y, P.z, parent));
+    joint(at(cylX(0.012, 0.064, inlay, 12), 0, P.y, P.z, parent));
+    at(this.arm, P.x, P.y, P.z, parent);
+    const w = heavy ? 0.03 : 0.022;
+    for (const x of heavy ? [-0.018, 0.018] : [0]) joint(at(box(w * (heavy ? 0.6 : 1), this.A, w, GEN.armor, 0.004), x, 0, 0, this.arm));
+    if (heavy) joint(at(box(0.004, this.A * 0.8, 0.004, inlay, 0.001), 0, this.A * 0.1, w / 2, this.arm));
+    // the cradle: a base plate and two emitter jaws the cell sits between
+    joint(at(box(2 * jaw + 0.034, 0.012, 0.05, GEN.trim, 0.003), 0, this.A - 0.012, 0, this.arm));
+    for (const sx of [-1, 1]) {
+      joint(at(box(0.016, 2 * off, 0.042, GEN.armor, 0.004), sx * (jaw + 0.008), this.A, 0, this.arm));
+      joint(at(box(0.003, off * 1.3, 0.028, emit, 0.001), sx * (jaw - 0.0015), this.A + off * 0.35, 0, this.arm));
+    }
+    this.set(0);
+  }
+  /** 0 = resting on top, 1 = at the load point. */
+  set(u: number): void { this.phi = this.phiRest + (this.phiLoad - this.phiRest) * ease(u); this.arm.rotation.x = this.phi; }
+  /** Where the cradle holds the cell, in the parent's frame. */
+  cellPos(): THREE.Vector3 { const r = this.A + this.off; return new THREE.Vector3(this.P.x, this.P.y + r * Math.cos(this.phi), this.P.z + r * Math.sin(this.phi)); }
+}
+
 export type MortarStage = 'mk1' | 'mk2' | 'cluster1' | 'cluster2';
-const MORTAR: Record<MortarStage, { full: boolean; col: [number, number, number]; mount: [number, number, number, boolean]; jawX: number; cheekIn: number; cheekW: number; L: number }> = {
-  mk1: { full: false, col: [0.24, 0.06, 0], mount: [0.44, 0.24, 0.22, false], jawX: 0.06, cheekIn: 0.11, cheekW: 0.04, L: 0.24 },
-  mk2: { full: true, col: [0.26, 0.08, 0.08], mount: [0.52, 0.28, 0.26, true], jawX: 0.1, cheekIn: 0.15, cheekW: 0.045, L: 0.32 },
-  cluster1: { full: true, col: [0.28, 0.08, 0.08], mount: [0.56, 0.3, 0.28, true], jawX: 0.1, cheekIn: 0.15, cheekW: 0.05, L: 0.25 },
-  cluster2: { full: true, col: [0.3, 0.08, 0.08], mount: [0.62, 0.34, 0.32, true], jawX: 0.1, cheekIn: 0.18, cheekW: 0.055, L: 0.27 },
+const MORTAR: Record<MortarStage, { full: boolean; col: [number, number, number]; mount: [number, number, number, boolean]; cheekIn: number; cheekW: number; ax: number }> = {
+  mk1: { full: false, col: [0.24, 0.06, 0], mount: [0.44, 0.24, 0.22, false], cheekIn: 0.1, cheekW: 0.04, ax: 0.15 },
+  mk2: { full: true, col: [0.26, 0.08, 0.08], mount: [0.52, 0.28, 0.26, true], cheekIn: 0.12, cheekW: 0.045, ax: 0.16 },
+  cluster1: { full: true, col: [0.28, 0.08, 0.08], mount: [0.56, 0.3, 0.28, true], cheekIn: 0.13, cheekW: 0.05, ax: 0.19 },
+  cluster2: { full: true, col: [0.3, 0.08, 0.08], mount: [0.62, 0.34, 0.32, true], cheekIn: 0.21, cheekW: 0.055, ax: 0.21 },
 };
-const CHAMBER_Z = -0.08;
 const CROSS = 0.026; // spacing of the eight cubes a tesseract unfolds into
 /** The tesseract's 3D net (the Dali cross): a column of four cubes with four more round the second from the top. */
 const NET: [number, number, number][] = [[0, -1.5, 0], [0, -0.5, 0], [0, 0.5, 0], [0, 1.5, 0], [1, 0.5, 0], [-1, 0.5, 0], [0, 0.5, 1], [0, 0.5, -1]];
 
 /**
- * Sandbox I and II, Cluster I and Cluster II · Hive: a containment mortar. Emitter jaws in an
- * open-sided chamber at the breech build the cell edge by edge; Sandbox rams it up a single tube
- * and a launch coil fired from a capacitor pack lobs it. Cluster replaces the tube with a revolving
- * cluster of four, Hive with a honeycomb bundle of eight: the jaws build a tesseract, it unfolds
- * into its eight cubes, and they are fed into the tubes and fired.
+ * Sandbox I and II: a short, fat containment mortar. The cell is built in the loader's cradle on top
+ * of the breech, the arm swings it over and drops it down the muzzle, and the launch coil inside the
+ * breech (glowing through its side vents, fed by the capacitor pack from Sandbox II) fires it.
+ * Sandbox II gains armor and machinery, not length: a slotted armor sleeve with lengthwise cooling
+ * fins, recoil cylinders, a muzzle brake, a heavier twin-beam loader, hydraulic elevation, the
+ * tesseract. (Rings round a barrel are Breach's alone.)
+ * Cluster I and Cluster II · Hive: an armored artillery pod whose face is a grid of square ports
+ * (2 x 2, then 4 x 2). The loader carries a tesseract in front of the face, it unfolds into its eight
+ * cubes, and they slot into the ports, so the pod's face shows its loaded sandboxes; then it fires
+ * them (Cluster I in two salvos of four, Hive all eight at once).
  */
 export class SandboxMortar extends Blockout {
   private gun = new THREE.Group();
   private axis = new THREE.Vector3();
   private elev = 0; // starts level so the clip check sees axis-aligned parts
   private kick = 0;
+  private ready = false;
   private rams: { ram: Ram; a: THREE.Vector3; b: [number, number, number] }[] = [];
-  private pusher = new THREE.Group();
-  private rod: THREE.Mesh | null = null;
-  private rammer: Ram | null = null;
-  private cluster = new THREE.Group();
+  private loader: LoaderArm;
   private cubes: THREE.LineSegments[] = [];
-  private flying: THREE.LineSegments[] = [];
-  private tubeXY: [number, number][] = [];
+  private ports: THREE.Vector3[] = [];
   private coilMat = driven(0.12);
   private capMat = driven(0.3);
-  private chanMat = driven(0.2);
-  private P: (typeof MORTAR)[MortarStage];
-  private cy: number;
-  private ready = false;
+  private muzzle = 0;
   constructor(readonly stage: MortarStage) {
     super(stage === 'mk1' ? 3 : 4);
-    const P = (this.P = MORTAR[stage]);
+    const P = MORTAR[stage];
     const tr = this.turret, g = this.gun;
-    const big = stage !== 'mk1', cl = stage === 'cluster1' || stage === 'cluster2';
+    const big = stage !== 'mk1', pod = stage === 'cluster1' || stage === 'cluster2';
     this.range = stage === 'mk1' ? 3.5 : stage === 'mk2' ? 4 : 4.5;
     let y = this.plinth(P.full);
     y = this.column(y, P.col[0], P.col[1], P.col[2], 0.27, P.col[0] * 0.8);
     const floor = this.mount(y, P.mount[0], P.mount[1], P.mount[2], P.mount[3]);
-    const AX = floor + 0.21;
+    const AX = floor + P.ax;
     this.axis.set(0, AX, 0);
-    const jawO = P.jawX + 0.03, hubX = P.cheekIn + P.cheekW;
-    for (const sx of [-1, 1]) {
-      this.cheek(sx, P.cheekIn, P.cheekW, floor, AX, 0.13, 0.065);
-      joint(at(cylX(0.03, P.cheekIn - jawO + 0.014, GEN.trim, 20), sx * (P.cheekIn + jawO) / 2, 0, 0, g)); // trunnion pin
-    }
+    const hubX = P.cheekIn + P.cheekW;
+    for (const sx of [-1, 1]) this.cheek(sx, P.cheekIn, P.cheekW, floor, AX, 0.13, 0.065);
     // elevation: a geared arc on the gun beside the left hub, meshing with a pinion fixed to the cheek
     const ax = -(hubX + 0.045);
     const arcG = new THREE.TorusGeometry(0.1, 0.009, 6, 24, 2.0);
     arcG.rotateZ(-1.0); arcG.rotateY(Math.PI / 2); arcG.rotateX(-0.58);
     joint(at(new THREE.Mesh(arcG, GEN.trim), ax, 0, 0, g));
-    for (let k = 0; k < 14; k++) { // the arc's teeth
+    for (let k = 0; k < 14; k++) {
       const a = -1.0 + (k / 13) * 2.0, d = new THREE.Vector3(Math.cos(a), Math.sin(a), 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2).applyAxisAngle(new THREE.Vector3(1, 0, 0), -0.58);
       joint(at(box(0.012, 0.01, 0.01, GEN.gunmetal, 0.002), ax, d.y * 0.112, d.z * 0.112, g));
     }
-    joint(at(cylX(0.016, 0.022, GEN.gunmetal, 12), ax, AX - 0.124, 0, tr)); // pinion
-    joint(at(box(0.03, 0.04, 0.05, GEN.gunmetalDark, 0.005), ax, AX - 0.17, 0, tr)); // its motor
-    joint(at(box(0.05, 0.02, 0.04, GEN.gunmetal, 0.004), -(hubX + 0.02), AX - 0.15, 0, tr)); // bracket to the cheek
+    joint(at(cylX(0.016, 0.022, GEN.gunmetal, 12), ax, AX - 0.124, 0, tr));
+    joint(at(box(0.03, 0.04, 0.05, GEN.gunmetalDark, 0.005), ax, AX - 0.17, 0, tr));
+    joint(at(box(0.05, 0.02, 0.04, GEN.gunmetal, 0.004), -(hubX + 0.02), AX - 0.15, 0, tr));
     if (big) {
-      // a capacitor pack on the turret floor feeds the launch coil: you see it charge
+      // a capacitor pack on the turret floor charges the launch coil
       const back = -(P.mount[2] - 0.08);
       at(box(0.14, 0.06, 0.09, GEN.gunmetalDark, 0.008), 0, floor, back, tr);
       for (let k = 0; k < 3; k++) joint(at(box(0.11, 0.008, 0.004, this.capMat, 0.001), 0, floor + 0.014 + k * 0.016, back - 0.046, tr));
       for (const sx of [-1, 1]) tr.add(cable([new THREE.Vector3(sx * 0.06, floor + 0.03, back), new THREE.Vector3(sx * (hubX - 0.02), floor + 0.03, back + 0.02), new THREE.Vector3(sx * (hubX + 0.02), floor + 0.09, -0.08), new THREE.Vector3(sx * (hubX + 0.035), AX - 0.02, -0.03)], 0.011, GEN.rubber));
-      // and from the hub along the gun to the coil
-      g.add(cable([new THREE.Vector3(P.cheekIn - 0.005, 0.02, 0), new THREE.Vector3(jawO, 0.04, -0.01), new THREE.Vector3(0.06, 0.06, 0.0), new THREE.Vector3(0.03, 0.06, 0.02)], 0.007, GEN.rubber));
-      // hydraulic elevation: one ram (Sandbox II), two under the heavier clusters
-      for (const x of cl ? [-0.03, 0.03] : [0]) {
-        this.rams.push({ ram: new Ram(tr, 0.09, 0.02), a: new THREE.Vector3(x, floor, 0.17), b: [x, -0.085, 0.0] });
-        joint(at(box(0.05, 0.014, 0.05, GEN.trim, 0.004), x, floor, 0.17, tr));
+      for (const x of pod ? [-0.04, 0.04] : [0]) {
+        this.rams.push({ ram: new Ram(tr, 0.08, 0.02), a: new THREE.Vector3(x, floor, 0.16), b: [x, pod ? -0.09 : -0.065, 0.0] });
+        joint(at(box(0.05, 0.014, 0.05, GEN.trim, 0.004), x, floor, 0.16, tr));
       }
     }
-
-    // ---- the gun: the breech chamber behind the trunnions, the launcher in front
     at(g, 0, AX, 0, tr);
-    at(box(0.06, 0.03, 0.19, GEN.armor, 0.006), 0, -0.085, -0.075, g); // spine (ends at the launcher's base)
-    at(box(2 * jawO, 0.12, 0.04, GEN.armor, 0.008), 0, -0.06, -0.17, g); // breech plug
-    joint(at(box(2 * jawO - 0.04, 0.006, 0.004, this.inlay, 0.001), 0, 0.02, -0.191, g));
-    joint(at(box(2 * jawO, 0.02, 0.05, GEN.gunmetal, 0.004), 0, -0.07, CHAMBER_Z, g)); // cross beam under the jaws
-    for (const sx of [-1, 1]) { // the emitter jaws that build and hold the cell
-      at(box(0.03, 0.1, 0.12, GEN.armor, 0.008), sx * (P.jawX + 0.015), -0.05, CHAMBER_Z, g);
-      joint(at(box(0.004, 0.06, 0.08, this.emit, 0.001), sx * (P.jawX - 0.002), -0.03, CHAMBER_Z, g));
-      joint(at(box(0.034, 0.008, 0.124, GEN.trim, 0.002), sx * (P.jawX + 0.015), 0.046, CHAMBER_Z, g));
-    }
-    this.cy = stage === 'mk1' ? 0.0 : 0.03;
-    this.cell.group.position.set(0, this.cy, CHAMBER_Z);
-    g.add(this.cell.group);
-    if (!cl) {
-      // a single tube: launch coil at its base, the tube, a muzzle ring; Sandbox II adds a finned jacket and a brake
-      joint(at(coil(0.05, 0.012, this.coilMat), 0, 0.0, 0.02, g));
-      at(cylZ(0.042, P.L - 0.03, GEN.gunmetal, 24), 0, 0, (P.L + 0.03) / 2, g);
-      joint(at(cylZ(0.031, 0.004, GEN.gunmetalDark, 20), 0, 0, P.L + 0.001, g));
-      joint(at(cylZ(0.05, 0.022, GEN.trim, 24), 0, 0, P.L - 0.012, g));
-      if (stage === 'mk2') {
-        joint(at(cylZ(0.055, 0.15, GEN.armor, 24), 0, 0, 0.13, g));
-        for (let k = 0; k < 5; k++) joint(at(cylZ(0.066, 0.006, GEN.trim, 24), 0, 0, 0.07 + k * 0.03, g));
-        const br = at(new THREE.Group(), 0, 0, P.L + 0.02, g); // muzzle brake: a block with side ports
-        joint(at(box(0.1, 0.06, 0.05, GEN.armor, 0.008), 0, -0.03, 0, br));
-        for (const sx of [-1, 1]) joint(at(box(0.004, 0.03, 0.03, GEN.gunmetalDark, 0.001), sx * 0.05, -0.015, 0, br));
+    let T: THREE.Vector3, Pv: THREE.Vector3, top: number, jaw: number, off: number;
+    if (!pod) {
+      // ---- the mortar: breech with the launch coil inside, a short fat barrel
+      const mk2 = stage === 'mk2', bw = mk2 ? 0.18 : 0.14, bh = mk2 ? 0.13 : 0.12, r = mk2 ? 0.058 : 0.05, L = mk2 ? 0.24 : 0.2;
+      this.muzzle = 0.02 + L;
+      at(box(bw, bh, 0.16, GEN.armor, 0.012), 0, -bh / 2, -0.06, g);
+      joint(at(box(bw + 0.006, 0.01, 0.164, GEN.trim, 0.003), 0, bh / 2 - 0.016, -0.06, g));
+      for (const sx of [-1, 1]) {
+        joint(at(cylX(0.03, P.cheekIn - bw / 2 + 0.012, GEN.trim, 20), sx * (P.cheekIn + bw / 2) / 2, 0, 0, g)); // trunnion pin
+        // the coil inside the breech glows through vents in its sides (lengthwise slats)
+        joint(at(box(0.004, 0.07, 0.1, GEN.gunmetalDark, 0.001), sx * (bw / 2 + 0.002), -0.045, -0.07, g));
+        for (let k = 0; k < 3; k++) joint(at(box(0.003, 0.007, 0.085, this.coilMat, 0.001), sx * (bw / 2 + 0.004), -0.03 + k * 0.02, -0.07, g));
       }
-      // the rammer: a pusher plate driven by a rod (Sandbox II: a hydraulic rammer)
-      at(this.pusher, 0, this.cy, -0.15, g);
-      joint(at(box(0.05, 0.05, 0.012, GEN.trim, 0.004), 0, -0.025, 0, this.pusher));
-      if (stage === 'mk2') this.rammer = new Ram(g, 0.02, 0.012);
-      else { this.rod = joint(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1, 10).rotateX(Math.PI / 2).translate(0, 0, 0.5), GEN.fin)); g.add(this.rod); }
-    } else if (stage === 'cluster1') {
-      // a revolving cluster of four tubes round a spine; it turns each tube to the feed
-      at(cylZ(0.02, 0.3, GEN.trim, 14), 0, 0, 0.15, g);
-      at(this.cluster, 0, 0, 0, g);
-      for (const z of [0.045, 0.2]) joint(at(cylZ(0.1, 0.014, GEN.armor, 28), 0, 0, z, this.cluster)); // frames clamped on the spine
-      for (let k = 0; k < 4; k++) {
-        const a = Math.PI / 2 + (k * Math.PI) / 2, x = Math.cos(a) * 0.058, yy = Math.sin(a) * 0.058;
-        this.tubeXY.push([x, yy]);
-        joint(at(coil(0.036, 0.008, this.coilMat), x, yy, 0.03, this.cluster));
-        at(cylZ(0.031, P.L - 0.03, GEN.gunmetal, 18), x, yy, (P.L + 0.03) / 2, this.cluster);
-        joint(at(cylZ(0.022, 0.004, GEN.gunmetalDark, 16), x, yy, P.L + 0.001, this.cluster));
-        joint(at(cylZ(0.037, 0.02, GEN.trim, 18), x, yy, P.L - 0.01, this.cluster));
+      at(cylZ(r, L, GEN.gunmetal, 28), 0, 0, 0.02 + L / 2, g);
+      joint(at(cylZ(r - 0.012, 0.004, GEN.gunmetalDark, 24), 0, 0, 0.02 + L + 0.001, g));
+      if (!mk2) joint(at(cylZ(r + 0.008, 0.025, GEN.trim, 28), 0, 0, 0.02 + L - 0.0125, g)); // muzzle lip
+      else {
+        // a slotted armor sleeve with lengthwise cooling fins, recoil cylinders on top, a muzzle brake
+        joint(at(cylZ(r + 0.012, L * 0.62, GEN.armor, 28), 0, 0, 0.02 + L * 0.38, g));
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + Math.PI / 8, s = at(new THREE.Group(), 0, 0, 0.02 + L * 0.38, g);
+          s.rotation.z = a;
+          if (Math.abs(Math.sin(a)) > 0.9) { joint(at(box(0.006, 0.026, L * 0.5, GEN.trim, 0.002), 0, r + 0.012, 0, s)); } // fins on the sides
+          else joint(at(box(0.008, 0.003, L * 0.5, GEN.gunmetalDark, 0.001), 0, r + 0.0125, 0, s)); // vent slots
+        }
+        for (const sx of [-1, 1]) joint(at(cylZ(0.015, L * 0.6, GEN.gunmetal, 14), sx * 0.052, r + 0.006, 0.02 + L * 0.36, g));
+        const br = at(new THREE.Group(), 0, 0, 0.02 + L + 0.022, g);
+        joint(at(box(2 * r + 0.03, 2 * r + 0.02, 0.05, GEN.armor, 0.01), 0, -(r + 0.01), 0, br));
+        for (const sx of [-1, 1]) joint(at(box(0.004, r, 0.03, GEN.gunmetalDark, 0.001), sx * (r + 0.016), -r / 2, 0, br));
+        this.muzzle = 0.02 + L + 0.05;
       }
+      top = r; jaw = mk2 ? 0.07 : 0.05; off = mk2 ? 0.07 : 0.05;
+      Pv = new THREE.Vector3(0, r + 0.08, 0.02 + L * 0.5);
+      T = new THREE.Vector3(0, 0, this.muzzle + 0.1);
     } else {
-      // Hive: a honeycomb bundle of eight tubes in an armored hex shroud, a distributor plate behind it
-      const p = 0.068, dy = 0.059;
-      for (const [x, yy] of [[-p, dy], [0, dy], [p, dy], [-p / 2, 0], [p / 2, 0], [-p, -dy], [0, -dy], [p, -dy]] as [number, number][]) this.tubeXY.push([x, yy]);
-      const hex = (r: number, len: number, mat: THREE.Material) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6, 1, true).rotateX(Math.PI / 2).rotateZ(Math.PI / 6), mat); m.castShadow = true; return m; };
-      joint(at(hex(0.155, 0.22, DOUBLE_ARMOR), 0, 0, 0.16, g));
-      for (const z of [0.09, 0.16, 0.23]) joint(at(hex(0.162, 0.012, GEN.trim), 0, 0, z, g));
-      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.02, 6).rotateX(Math.PI / 2).rotateZ(Math.PI / 6), GEN.gunmetal), 0, 0, 0.04, g)); // distributor plate
-      for (const [x, yy] of this.tubeXY) {
-        const len = Math.hypot(x, yy);
-        if (len > 0.01) { const c = joint(at(box(0.008, len, 0.004, this.chanMat, 0.001), 0, 0, 0.051, g)); c.rotation.z = Math.atan2(yy, x) - Math.PI / 2; } // a lit feed channel
-        joint(at(coil(0.034, 0.007, this.coilMat), x, yy, 0.06, g));
-        at(cylZ(0.029, 0.22, GEN.gunmetal, 16), x, yy, 0.16, g);
-        joint(at(cylZ(0.021, 0.004, GEN.gunmetalDark, 14), x, yy, 0.271, g));
-        joint(at(cylZ(0.034, 0.016, GEN.trim, 16), x, yy, 0.262, g));
+      // ---- the artillery pod: a long armored body, square ports in its face
+      const hive = stage === 'cluster2', W = hive ? 0.36 : 0.2, H = hive ? 0.2 : 0.18, z0 = hive ? -0.18 : -0.14, z1 = hive ? 0.24 : 0.22, zc = (z0 + z1) / 2, Lp = z1 - z0;
+      at(box(W, H, Lp, GEN.armor, 0.014), 0, -H / 2, zc, g);
+      for (const sx of [-1, 1]) {
+        joint(at(box(0.016, H * 0.78, Lp * 0.62, GEN.gunmetal, 0.004), sx * (W / 2 + 0.008), -H * 0.39, zc - 0.02, g)); // layered side armor
+        joint(at(box(0.003, 0.008, Lp * 0.5, this.inlay, 0.001), sx * (W / 2 + 0.017), 0.0, zc - 0.02, g)); // accent stripe
+        joint(at(cylX(0.03, P.cheekIn - W / 2 - 0.016 + 0.012, GEN.trim, 20), sx * (P.cheekIn + W / 2 + 0.016) / 2, 0, 0, g)); // trunnion pin
+        // vents along the pod's underside flanks, lit by the coils behind the ports
+        joint(at(box(0.004, 0.04, Lp * 0.4, GEN.gunmetalDark, 0.001), sx * (W / 2 + 0.018), -H * 0.32, zc + Lp * 0.2, g));
+        for (let k = 0; k < 2; k++) joint(at(box(0.003, 0.006, Lp * 0.36, this.coilMat, 0.001), sx * (W / 2 + 0.02), -H * 0.3 + k * 0.016, zc + Lp * 0.2, g));
+        joint(at(box(0.003, 0.008, Lp * 0.6, this.inlay, 0.001), sx * W * 0.28, H / 2 + 0.013, zc - 0.03, g)); // top stripes
       }
+      joint(at(box(W * 0.84, 0.012, Lp * 0.72, GEN.gunmetal, 0.003), 0, H / 2, zc - 0.03, g)); // top plate
+      joint(at(box(W + 0.03, H + 0.03, 0.05, GEN.armor, 0.01), 0, -(H + 0.03) / 2, z0 + 0.025, g)); // heavy rear end
+      joint(at(box(0.05, 0.03, 0.03, GEN.trim, 0.005), 0, -0.015, z0 - 0.012, g)); // rear lug
+      // the ports: bevelled square frames with a dark recess
+      const xs = hive ? [-0.135, -0.045, 0.045, 0.135] : [-0.045, 0.045];
+      for (const yy of [0.045, -0.045]) for (const x of xs) {
+        joint(at(box(0.078, 0.078, 0.014, GEN.trim, 0.006), x, yy - 0.039, z1 + 0.006, g));
+        joint(at(box(0.06, 0.06, 0.004, GEN.gunmetalDark, 0.002), x, yy - 0.03, z1 + 0.0135, g));
+        this.ports.push(new THREE.Vector3(x, yy, z1 + 0.03));
+      }
+      for (let k = 0; k < 8; k++) { const c = wireCube(0.04); g.add(c); this.cubes.push(c); }
+      top = H / 2 + 0.012; jaw = 0.07; off = 0.07;
+      this.muzzle = z1;
+      Pv = new THREE.Vector3(0, H / 2 + 0.065, zc + Lp * 0.25);
+      T = new THREE.Vector3(0, 0, z1 + 0.1);
     }
-    if (cl) for (let k = 0; k < 8; k++) { const c = wireCube(0.02); g.add(c); this.cubes.push(c); }
-    for (let k = 0; k < (cl ? 8 : 0); k++) { const f = wireCube(0.022); (stage === 'cluster1' ? this.cluster : g).add(f); this.flying.push(f); }
+    this.loader = new LoaderArm(g, Pv, T, 3.4, jaw, off, big, this.inlay, this.emit, top);
+    this.cell.group.position.copy(this.loader.cellPos());
+    g.add(this.cell.group);
     this.place();
   }
   private place(): void {
     this.gun.rotation.x = -(this.elev - this.kick);
     for (const { ram, a, b } of this.rams) ram.set(a, pitched(this.axis, this.gun.rotation.x, b[0], b[1], b[2]));
-    const pz = this.pusher.position.z;
-    this.rammer?.set(new THREE.Vector3(0, this.cy - 0.025, -0.15), new THREE.Vector3(0, this.cy - 0.025, pz - 0.006));
-    if (this.rod) { this.rod.position.set(0, this.cy - 0.025, -0.15); this.rod.scale.z = Math.max(0.001, pz + 0.15 - 0.006); }
   }
   protected animate(dt: number, _t: number, targets: THREE.Vector3[]): void {
-    // aim: turn toward the target and set a lob (nearer = steeper)
     const d = this.traverse(dt, targets, this.stage === 'mk1' ? 1.2 : 0.9, 1.0);
-    const want = d < 0 ? 0.6 : Math.min(1.2, Math.max(0.75, 1.25 - 0.08 * d)); // idle: a neutral, ready angle
+    const want = d < 0 ? 0.6 : Math.min(1.13, Math.max(0.75, 1.2 - 0.08 * d)); // idle: a neutral, ready angle
     this.elev += Math.max(-0.5 * dt, Math.min(0.5 * dt, want - this.elev));
     this.kick = Math.max(0, this.kick - dt * 0.25);
     this.ready = d >= 0 && this.aligned && Math.abs(want - this.elev) < 0.05;
-    const prev = this.t;
-    if (this.stage === 'mk1' || this.stage === 'mk2') this.single(dt, prev);
-    else this.clustered(dt, prev);
+    if (this.stage === 'mk1' || this.stage === 'mk2') this.mortar(dt);
+    else this.salvo(dt);
     this.place();
   }
-  /** Sandbox I and II: build the cell, ram it up the tube, the coil fires it. */
-  private single(dt: number, prev: number): void {
-    void prev; prev = this.cycle(dt, 5.5, [1.95], this.ready);
-    const t = this.t, c = this.cell, P = this.P;
-    this.capMat.emissiveIntensity = t < 1.95 ? 0.3 + 1.6 * ease(t / 1.9) : 0.3 + 1.6 * (1 - ease((t - 1.95) / 0.3));
-    this.coilMat.emissiveIntensity = 0.12 + 1.6 * window4(t, 1.4, 1.95, 1.95, 2.6);
-    this.pusher.position.z = t < 1.2 ? -0.15 : t < 1.7 ? -0.15 + 0.12 * ease((t - 1.2) / 0.5) : -0.03 - 0.12 * ease((t - 2.4) / 0.6);
-    if (t < 1.2) { // the jaws build the cell edge by edge
-      c.group.visible = true;
-      c.scale = 0.1 + 0.9 * ease(t / 0.9); c.unfold = this.stage === 'mk2' ? ease((t - 0.5) / 0.6) : 1;
-      c.group.position.set(0, this.cy, CHAMBER_Z);
-    } else if (t < 1.7) { // rammed up into the tube
-      const u = ease((t - 1.2) / 0.5);
-      c.unfold = 1 - u; c.scale = 1 - 0.4 * u;
-      c.group.position.set(0, this.cy * (1 - u), CHAMBER_Z + (0.05 - CHAMBER_Z) * u);
-    } else if (t < 1.95) c.group.visible = false;
-    else if (t < 2.4) { // out of the muzzle
-      const u = (t - 1.95) / 0.45;
-      c.group.visible = true; c.unfold = 0; c.scale = 0.6;
-      c.group.position.set(0, 0, P.L + 0.03 + u * 0.6);
-    } else c.group.visible = false;
-    if (prev < 1.95 && this.t >= 1.95) this.kick = 0.04;
-    this.spin(dt, t < 1.2 ? 1 : 2);
-  }
-  /** Cluster I and Hive: build a tesseract, unfold it into its eight cubes, feed the tubes, fire. */
-  private clustered(dt: number, prev: number): void {
-    const hive = this.stage === 'cluster2', T = hive ? 6.5 : 7;
-    void prev; prev = this.cycle(dt, T, hive ? [2.4] : [3.2, 5.3], this.ready);
-    const t = this.t, c = this.cell, C = new THREE.Vector3(0, this.cy, CHAMBER_Z);
-    // build, then unfold into the net
-    c.group.visible = t < 1.5;
-    if (t < 0.8) { c.scale = 0.1 + 0.9 * ease(t / 0.8); c.unfold = ease(t / 0.8); }
-    else if (t < 1.5) c.scale = 1 - ease((t - 0.8) / 0.7);
-    const split = ease((t - 0.8) / 0.7);
-    const netPos = (k: number) => C.clone().add(new THREE.Vector3(NET[k][0], NET[k][1], NET[k][2]).multiplyScalar(CROSS * split));
-    const fireAt = hive ? [2.4] : [3.2, 5.3];
-    const loadAt = (k: number) => (hive ? 1.5 : 1.5 + 0.4 * (k % 4) + (k < 4 ? 0 : 2.1));
-    this.cubes.forEach((cube, k) => {
-      const s = loadAt(k);
-      cube.visible = t > 0.8 && t < s + (hive ? 0.75 : 0.3);
-      if (!cube.visible) return;
-      const to = hive ? new THREE.Vector3(this.tubeXY[k][0], this.tubeXY[k][1], 0.06) : new THREE.Vector3(0, 0.058, 0.03);
-      cube.position.copy(netPos(k)).lerp(to, ease((t - s) / (hive ? 0.7 : 0.3)));
-      cube.scale.setScalar(Math.max(0.2, split));
-    });
-    if (!hive) { // the cluster turns one tube to the feed after each load
-      let turns = 0;
-      for (let k = 0; k < 8; k++) turns += ease((t - loadAt(k) - 0.3) / 0.12);
-      this.cluster.rotation.z = (turns * Math.PI) / 2;
+  /** Sandbox I and II: build in the cradle, swing it over, drop it down the muzzle, fire. */
+  private mortar(dt: number): void {
+    const prev = this.cycle(dt, 6, [2.8], this.ready);
+    const t = this.t, c = this.cell;
+    this.loader.set(window4(t, 1.0, 1.8, 2.2, 2.8));
+    this.capMat.emissiveIntensity = t < 2.8 ? 0.3 + 1.6 * ease(t / 2.8) : 0.3 + 1.6 * (1 - ease((t - 2.8) / 0.3));
+    this.coilMat.emissiveIntensity = 0.12 + 1.5 * window4(t, 2.0, 2.8, 2.8, 3.4);
+    c.group.visible = t < 2.2 || (t >= 2.8 && t < 3.25);
+    if (t < 1.8) { // built in the cradle, then carried over
+      c.scale = (this.stage === 'mk1' ? 1.15 : 0.8) * (t < 1.0 ? 0.15 + 0.85 * ease(t / 1.0) : 1); // Sandbox I's cube is small: shown a little larger
+      c.unfold = this.stage === 'mk2' ? ease((t - 0.4) / 0.6) : 1;
+      c.group.position.copy(this.loader.cellPos());
+    } else if (t < 2.2) { // dropped down the muzzle
+      const u = ease((t - 1.8) / 0.4);
+      c.unfold = 1 - u; c.scale = 0.8 - 0.35 * u;
+      c.group.position.copy(this.loader.cellPos().lerp(new THREE.Vector3(0, 0, this.muzzle - 0.04), u));
+    } else if (t >= 2.8 && t < 3.25) { // fired out of it
+      c.unfold = 0; c.scale = 0.5;
+      c.group.position.set(0, 0, this.muzzle + 0.03 + ((t - 2.8) / 0.45) * 0.6);
     }
-    this.chanMat.emissiveIntensity = 0.2 + 1.6 * window4(t, 1.5, 1.8, 2.2, 2.6);
-    let coilU = 0, capU = 1;
-    for (const f of fireAt) { coilU = Math.max(coilU, window4(t, f - 0.5, f, f, f + 0.6)); if (t >= f && t < f + 0.4) capU = 0; }
-    this.coilMat.emissiveIntensity = 0.12 + 1.6 * coilU;
-    this.capMat.emissiveIntensity = 0.3 + 1.6 * capU * Math.min(1, t / 1.2);
-    // the volley: cells leave the muzzles
-    const fa = fireAt.find((f) => t >= f && t < f + 0.45);
-    this.flying.forEach((f, k) => {
-      f.visible = fa !== undefined && k < this.tubeXY.length;
-      if (!f.visible) return;
-      const [x, yy] = this.tubeXY[k], z0 = hive ? 0.28 : this.P.L + 0.02;
-      f.position.set(x, yy, z0 + ((t - fa!) / 0.45) * 0.6);
+    if (prev < 2.8 && this.t >= 2.8) this.kick = 0.04;
+    this.spin(dt, t < 1.0 ? 1 : 2);
+  }
+  /** Cluster I and Hive: the tesseract unfolds into its eight cubes in front of the pod; they slot into the ports and fire. */
+  private salvo(dt: number): void {
+    const hive = this.stage === 'cluster2', T = hive ? 7 : 8;
+    const fires = hive ? [3.4] : [3.2, 4.5];
+    const prev = this.cycle(dt, T, fires, this.ready);
+    const t = this.t, c = this.cell;
+    this.loader.set(window4(t, 0.9, 1.7, hive ? 3.6 : 4.7, hive ? 4.4 : 5.5));
+    const C = this.loader.cellPos();
+    c.group.visible = t < 2.4;
+    c.group.position.copy(C);
+    if (t < 1.7) { c.scale = 0.8 * (t < 0.9 ? 0.15 + 0.85 * ease(t / 0.9) : 1); c.unfold = ease(t / 0.8); }
+    else c.scale = 0.8 * (1 - ease((t - 1.7) / 0.7));
+    const split = ease((t - 1.7) / 0.7);
+    const slotAt = (k: number) => (hive ? 2.4 : k < 4 ? 2.4 : 3.7);
+    const fireOf = (k: number) => (hive ? 3.4 : k < 4 ? 3.2 : 4.5);
+    this.cubes.forEach((cube, k) => {
+      const s = slotAt(k), f = fireOf(k), port = this.ports[k % this.ports.length];
+      cube.visible = t > 1.7 && t < f + 0.45;
+      if (!cube.visible) return;
+      const net = C.clone().add(new THREE.Vector3(NET[k][0], NET[k][1], NET[k][2]).multiplyScalar(CROSS * split));
+      if (t < s) { cube.position.copy(net); cube.scale.setScalar(0.5 * Math.max(0.3, split)); }
+      else if (t < f) { const u = ease((t - s) / 0.6); cube.position.copy(net.lerp(port, u)); cube.scale.setScalar(0.5 + 0.5 * u); } // slotted into its port: the pod shows its loaded sandboxes
+      else { cube.position.copy(port).add(new THREE.Vector3(0, 0, ((t - f) / 0.45) * 0.6)); cube.scale.setScalar(0.7); } // fired
     });
-    for (const f of fireAt) if (prev < f && this.t >= f) this.kick = 0.04;
-    this.spin(dt, t < 0.8 ? 1 : 2);
+    let coilU = 0, capU = 1;
+    for (const f of fires) { coilU = Math.max(coilU, window4(t, f - 0.6, f, f, f + 0.6)); if (t >= f && t < f + 0.4) capU = 0; }
+    this.coilMat.emissiveIntensity = 0.12 + 1.5 * coilU;
+    this.capMat.emissiveIntensity = 0.3 + 1.6 * capU * Math.min(1, t / 1.5);
+    for (const f of fires) if (prev < f && this.t >= f) this.kick = 0.04;
+    this.spin(dt, t < 0.9 ? 1 : 2);
   }
 }
 
@@ -565,6 +584,7 @@ export class RemoteRailgun extends Blockout {
   private flow = 0;
   private railMat = driven(0.25);
   private glints: THREE.Mesh[] = [];
+  private loader: LoaderArm | null = null;
   constructor(readonly tier: 1 | 2 = 2) {
     super();
     const T2 = tier === 2, END = (this.END = T2 ? 0.56 : 0.42);
@@ -670,6 +690,7 @@ export class RemoteRailgun extends Blockout {
       }
       joint(at(box(0.04, 0.025, 0.035, GEN.trim, 0.004), 0, 0.045, -0.175, sl)); // the gate the cell drops through
     }
+    if (!T2) this.loader = new LoaderArm(sl, new THREE.Vector3(0, 0.17, -0.18), new THREE.Vector3(0, 0.03, -0.04), 2.0, 0.07, 0.07, false, this.inlay, this.emit, -0.05); // Breach's magazine replaces it
     sl.add(this.cell.group);
     this.place();
   }
@@ -688,9 +709,9 @@ export class RemoteRailgun extends Blockout {
       want = Math.min(0.42, Math.max(-0.15, Math.atan2(ax.y - targets[0].y, Math.max(0.2, d - 0.1))));
     }
     this.pitch += Math.max(-0.6 * dt, Math.min(0.6 * dt, want - this.pitch));
-    const T2 = this.tier === 2, period = T2 ? 5 : 4;
+    const T2 = this.tier === 2, period = 5;
     // the timeline: [load] > form (beams grip, it unfolds, capacitors charge) > fire; it holds charged until on target
-    const formAt = T2 ? 1.45 : 0, fireAt = T2 ? 2.3 : 1.6;
+    const formAt = T2 ? 1.45 : 1.7, fireAt = T2 ? 2.3 : 2.6;
     const prev = this.cycle(dt, period, [fireAt], d >= 0 && this.aligned && Math.abs(want - this.pitch) < 0.04);
     const t = this.t, c = this.cell;
     if (T2) {
@@ -700,7 +721,11 @@ export class RemoteRailgun extends Blockout {
     }
     const holdZ = -0.04, cyH = 0.03;
     this.beams.forEach((b) => (b.visible = t >= formAt && t < fireAt));
-    if (T2 && t < 0.45) c.group.visible = false;
+    if (!T2) this.loader!.set(window4(t, 1.0, 1.7, 1.8, 2.4));
+    if (!T2 && t < formAt) { // Remote I: built in the loader's cradle on top, then lowered between the rails
+      c.group.visible = true; c.unfold = ease(t / 0.8); c.scale = 0.8 * (t < 1.0 ? 0.15 + 0.85 * ease(t / 1.0) : 1);
+      c.group.position.copy(this.loader!.cellPos());
+    } else if (T2 && t < 0.45) c.group.visible = false;
     else if (T2 && t < 0.95) { // a folded cell drops from the magazine through the gate
       const u = ease((t - 0.45) / 0.5);
       c.group.visible = true; c.unfold = 0; c.scale = 0.55;
@@ -708,8 +733,9 @@ export class RemoteRailgun extends Blockout {
     } else if (T2 && t < formAt) c.group.position.set(0, 0.012, this.block.position.z + 0.05);
     else if (t < fireAt) { // held by the arrays' beams: it forms / unfolds into 4D
       const u = ease((t - formAt) / (fireAt - formAt - 0.2));
-      c.group.visible = true; c.unfold = u; c.scale = T2 ? 0.55 + 0.45 * u : 0.15 + 0.85 * u;
-      c.group.position.set(0, 0.012 + (cyH - 0.012) * u, (T2 ? -0.07 : holdZ) + (T2 ? 0.03 * u : 0));
+      c.group.visible = true;
+      if (T2) { c.unfold = u; c.scale = 0.55 + 0.45 * u; c.group.position.set(0, 0.012 + (cyH - 0.012) * u, -0.07 + 0.03 * u); }
+      else { c.unfold = 1; c.scale = 0.8 + 0.2 * u; c.group.position.set(0, cyH, holdZ); } // handed to the arrays' beams
     }
     // charging and firing: capacitors build, the coils fire in sequence ahead of the cell, current arcs behind it
     const charge = t < fireAt ? ease((t - formAt * 0.5) / (fireAt - formAt * 0.5)) : 1 - ease((t - fireAt) / 0.25) + ease((t - fireAt - 0.6) / (period - fireAt - 0.8));
