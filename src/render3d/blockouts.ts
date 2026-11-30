@@ -912,22 +912,27 @@ export class BreachBlockout extends RemoteRailgun { constructor() { super(2); } 
 /** Panopticon block-out: Inspector III whose pod posts grow into three arms, out, straight, then in, framing the halo. */
 export class PanopticonBlockout extends Inspector {
   constructor() {
-    super(3);
+    super(3, true); // the large eye in its crown
     const r = this.root;
-    const haloY = (this as unknown as { haloY: number }).haloY;
+    const eye = this.eyeCenter;
     const lit = new THREE.MeshStandardMaterial({ color: ROLE.dmg, emissive: ROLE.dmg, emissiveIntensity: 1.6 });
+    const beamMat = new THREE.MeshBasicMaterial({ color: ROLE.dmg.clone().multiplyScalar(1.2), transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false });
     for (const th of [60, 180, 300].map((d) => (d * Math.PI) / 180)) {
+      // the pod posts grow into three arms, out, straight, then in; their heads are the projectors that cast the eye
       const u = (rad: number, y: number) => new THREE.Vector3(Math.sin(th) * rad, y, Math.cos(th) * rad);
-      const p0 = u(0.32, 0.2), p1 = u(0.45, 0.26), p2 = u(0.45, haloY - 0.03), p3 = u(0.25, haloY + 0.09);
+      const p0 = u(0.32, 0.2), p1 = u(0.45, 0.26), p2 = u(0.45, eye.y - 0.06), p3 = u(0.32, eye.y + 0.04);
       r.add(joint(strut(p0, p1, 0.016, GEN.armor)), joint(strut(p1, p2, 0.018, GEN.armor)), joint(strut(p2, p3, 0.016, GEN.armor)));
-      const out = u(0.019, 0); // a lit conduit up the outside of the arm
+      const out = u(0.019, 0);
       r.add(joint(strut(p1.clone().add(out).setY(p1.y + 0.03), p2.clone().add(out).setY(p2.y - 0.04), 0.004, lit)));
       for (const p of [p1, p2]) { const k = joint(at(box(0.045, 0.045, 0.045, GEN.gunmetal, 0.008), p.x, p.y - 0.0225, p.z, r)); k.rotation.y = th; }
-      // the sensor head at each tip, looking down into the halo
       const head = at(new THREE.Group(), p3.x, p3.y, p3.z, r);
-      head.lookAt(0, haloY - 0.05, 0);
+      head.lookAt(eye);
       joint(at(box(0.05, 0.04, 0.06, GEN.armor, 0.008), 0, -0.02, 0, head));
       joint(at(cylZ(0.016, 0.006, lit, 16), 0, 0, 0.032, head));
+      // its projection beam into the eye
+      const a = p3.clone(), len = a.distanceTo(eye);
+      const g = new THREE.CylinderGeometry(0.03, 0.012, len, 16, 1, true); g.translate(0, len / 2, 0);
+      const m = new THREE.Mesh(g, beamMat); m.position.copy(a); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), eye.clone().sub(a).normalize()); r.add(m);
     }
   }
 }

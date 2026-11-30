@@ -40,7 +40,7 @@ import { showCompromised } from './compromised';
 
 type Lineage = 'inspector' | 'throttler' | 'sandbox';
 const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean; stages: [Stage, string, string][] }> = {
-  inspector: { label: 'INSPECTOR', color: '#46c8ff', redone: true, stages: [['mk1', 'INSPECTOR I', ''], ['mk2', 'INSPECTOR II', ''], ['mk3', 'INSPECTOR III', '']] },
+  inspector: { label: 'INSPECTOR', color: '#46c8ff', redone: true, stages: [['mk1', 'INSPECTOR I', ''], ['mk2', 'INSPECTOR II', ''], ['mk3', 'INSPECTOR III', ''], ['mk4', 'INSPECTOR IV · PANOPTICON', '']] },
   throttler: { label: 'THROTTLER', color: '#a58bff', redone: true, stages: [['mk1', 'THROTTLER I', ''], ['mk2', 'THROTTLER II', ''], ['mk3', 'THROTTLER III', '']] },
   // branch tier IIs are apex tiers, built later with the Inspector and Throttler Mk IVs
   sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'SANDBOX I', ''], ['mk2', 'SANDBOX II', ''], ['cluster1', 'CLUSTER I', ''], ['cluster2', 'CLUSTER II · HIVE', ''], ['remote1', 'REMOTE I', ''], ['remote2', 'REMOTE II · BREACH', '']] },
@@ -56,6 +56,7 @@ let version: Version = 'current';
 /** What the lab needs from any tower, whichever round it comes from. */
 interface LabTower { root: THREE.Group; range: number; locks: THREE.Vector3[]; onFire: ((e: FireEvent) => void) | null; update(dt: number, t: number, targets: THREE.Vector3[]): void }
 function makeTower(kind: Lineage, stage: Stage): LabTower {
+  if (stage === 'mk4') return (kind === 'inspector' ? new PanopticonBlockout() : new DeadlockBlockout()) as unknown as LabTower; // apexes (current version only)
   const tier = (stage === 'mk1' ? 1 : stage === 'mk2' ? 2 : 3) as 1 | 2 | 3;
   if (version === 'r8a' && kind === 'inspector') return new InspectorCamera(tier) as unknown as LabTower;
   if (version === 'r8b' && kind === 'inspector') return new InspectorRobot(tier) as unknown as LabTower;
@@ -83,10 +84,11 @@ function makeTower(kind: Lineage, stage: Stage): LabTower {
   if (version === 'r10' && kind === 'sandbox') return new SandboxR10(stage as Exclude<Stage, 'mk3'>) as unknown as LabTower;
   const old = kind === 'throttler' ? 'limiter' : kind; // older rounds still call it the limiter
   if (version === 'r7' && kind !== 'inspector') return buildPrev(old as 'limiter' | 'sandbox', stage) as unknown as LabTower;
-  if (version === 'r6') return buildR6(old, stage) as unknown as LabTower;
-  if (version === 'r5') return buildR5(old, stage) as unknown as LabTower;
+  const st = stage as Exclude<Stage, 'mk4'>;
+  if (version === 'r6') return buildR6(old, st) as unknown as LabTower;
+  if (version === 'r5') return buildR5(old, st) as unknown as LabTower;
   if (version === 'r4') {
-    const r4 = buildR4(old, stage);
+    const r4 = buildR4(old, st);
     const w: LabTower = { root: r4.root, range: r4.range, locks: [], onFire: null, update: (dt, t, ts) => r4.update(dt, t, ts[0] ?? null) };
     r4.onFire = (e) => w.onFire?.(e);
     return w;
@@ -197,7 +199,7 @@ function buildWorld(): void {
   world = new THREE.Group();
   scene.add(world);
   const L = LINEAGES[lineage];
-  const n = lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? 2 : lineage === 'sandbox' && (version === 'r18' || version === 'current' || version === 'r24' || version === 'r25') ? 6 : lineage === 'sandbox' ? 4 : L.stages.length;
+  const n = lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? 2 : lineage === 'sandbox' && (version === 'r18' || version === 'current' || version === 'r24' || version === 'r25') ? 6 : lineage === 'sandbox' ? 4 : L.stages.filter(([st]) => st !== 'mk4' || version === 'current').length;
   const spacing = n > 3 ? 1.85 : 2.3;
   BW = Math.max(8.4, n * spacing + 1.6);
   BD = 5.6;
@@ -247,7 +249,7 @@ function buildWorld(): void {
     ? [['mk3', 'INSPECTOR III', 'FOR COMPARISON'], ['mk3', 'THROTTLER III', 'FOR COMPARISON'], ['cluster2', 'CLUSTER II · HIVE', 'BLOCK-OUT'], ['remote2', 'REMOTE II · BREACH', 'BLOCK-OUT']]
     : concepts
     ? [['mk1', 'A · SANDBOX I', 'OCTANT CAPSULE'], ['mk2', 'A · SANDBOX II', 'OCTANT CAPSULE'], ['mk1', 'B · SANDBOX I', 'SPLIT MONOLITH'], ['mk2', 'B · SANDBOX II', 'SPLIT MONOLITH']]
-    : lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? L.stages.slice(0, 2) : version === 'r18' || (lineage === 'sandbox' && (version === 'current' || version === 'r24' || version === 'r25')) ? L.stages : L.stages.filter(([st]) => !st.endsWith('2') || st === 'mk2');
+    : lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? L.stages.slice(0, 2) : version === 'r18' || (lineage === 'sandbox' && (version === 'current' || version === 'r24' || version === 'r25')) ? L.stages : L.stages.filter(([st]) => (!st.endsWith('2') || st === 'mk2') && (st !== 'mk4' || version === 'current'));
   slots = stages.map(([stage, name, nick], i) => {
     const tower = apexes ? ([() => new PanopticonBlockout(), () => new DeadlockBlockout(), () => new HiveBlockout(), () => new BreachBlockout()][i]() as unknown as LabTower) : blockouts ? ([() => buildTower('inspector', 'mk3'), () => buildTower('throttler', 'mk3'), () => new HiveR22(), () => new BreachR22()][i]() as unknown as LabTower) : concepts ? (i >= 2 ? new SandboxMonolith(stage as Exclude<Stage, 'mk3'>) : new SandboxR15A(stage as Exclude<Stage, 'mk3'>)) as unknown as LabTower : makeTower(lineage, stage);
     const x = (i - (n - 1) / 2) * spacing;

@@ -13,8 +13,8 @@
  * collar / halo   -                   collar ring on the head        collar projects halo
  * antenna         -                   short mast                     mast telescopes up
  *
- * No face, no aiming head: the lens is set into the top of a fixed body and
- * targeting shows through light. Personality is nervous equipment: a radar
+ * No aiming head: the body stays fixed and a holographic eye, projected from the
+ * head (`eye.ts`), does the looking; it matures tier by tier (bare, set, spined, crowned). Personality is nervous equipment: a radar
  * the radar bars spin, the lens breathes; on a hostile the bars snap to
  * its bearing, the iris tightens and the halo contracts.
  *
@@ -28,6 +28,7 @@
 import * as THREE from 'three';
 import { GEN, ROLE, at, box, cyl, hexFlat, hexX, joint, prism, ring, strut } from './kit';
 import { Spring, Tower3D, wrap } from './core';
+import { HoloEye } from './eye';
 
 const D = Math.PI / 180;
 /** Where things sit, so later tiers keep earlier parts exactly in place. */
@@ -43,7 +44,8 @@ interface Pod { spin: THREE.Group; slot: THREE.MeshStandardMaterial; yaw: Spring
 
 export class Inspector extends Tower3D {
   private lensMat: THREE.MeshStandardMaterial;
-  private irises: THREE.Object3D[] = [];
+  readonly eye: HoloEye;
+  readonly eyeCenter = new THREE.Vector3();
   private lensTip = new THREE.Object3D();
   private pods: Pod[] = [];
   private halo: THREE.Group | null = null;
@@ -57,7 +59,7 @@ export class Inspector extends Tower3D {
   private focus = 0;
   private breath = 0;
 
-  constructor(readonly tier: 1 | 2 | 3) {
+  constructor(readonly tier: 1 | 2 | 3, apex = false) {
     super();
     const col = ROLE.dmg, T = tier, r = this.root;
     this.lensMat = this.addGlow(col, 0.55, 3.2);
@@ -129,17 +131,65 @@ export class Inspector extends Tower3D {
     joint(at(ring(HEAD_R, 0.006, GEN.trim), 0, y + HEAD_H, 0, r));
     joint(at(box(0.05, 0.008, 0.006, trimMat, 0.002), 0, y + 0.02, HEAD_R, r)); // status light
     y += HEAD_H;
-    joint(at(cyl(0.092, 0.006, GEN.rubber, 40), 0, y - 0.003, 0, r)); // lens well
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.072, 36, 12, 0, Math.PI * 2, 0, Math.PI / 2), this.lensMat);
-    dome.scale.y = 0.45;
-    joint(at(dome, 0, y, 0, r));
-    this.irises.push(joint(at(ring(0.04, 0.0065, GEN.rubber), 0, y + 0.026, 0, r)));
+    // the projector that casts the eye: a well, an emitter barrel, a lit aperture pointing up
+    joint(at(cyl(0.092, 0.006, GEN.rubber, 40), 0, y - 0.003, 0, r));
+    at(cyl(0.042, 0.03, GEN.trim, 24), 0, y, 0, r);
+    joint(at(cyl(0.03, 0.004, this.lensMat, 20), 0, y + 0.03, 0, r));
     if (T >= 2) joint(at(ring(0.077, 0.005, GEN.trim), 0, y + 0.002, 0, r));
-    if (T === 3) {
-      joint(at(ring(0.086, 0.003, studMat), 0, y + 0.002, 0, r));
-      this.irises.push(joint(at(ring(0.022, 0.004, GEN.rubber), 0, y + 0.031, 0, r)));
+    if (T === 3) joint(at(ring(0.086, 0.003, studMat), 0, y + 0.002, 0, r));
+    /* ------------------------------------------------- the eye, and what grows round it */
+    // it matures tier by tier: I a bare eye; II a machined setting cradles it; III sensor spines grow
+    // from the setting, uneven, and the halo rings it; IV the large eye in a heavy irregular crown
+    const eyeW = apex ? 0.3 : [0.15, 0.17, 0.19][T - 1];
+    const eyeY = y + (apex ? 0.29 : [0.11, 0.12, 0.13][T - 1]);
+    const eyeH = eyeW * 0.62;
+    this.eye = new HoloEye(col, eyeW);
+    at(this.eye.mesh, 0, eyeY, 0, r);
+    this.eyeCenter.set(0, eyeY, 0);
+    const beamMat = new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.2), transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false });
+    if (!apex) { // the projection rising from the aperture into the eye
+      const bh = eyeY - eyeH * 0.3 - (y + 0.034);
+      const bg = new THREE.CylinderGeometry(eyeW * 0.26, 0.026, bh, 24, 1, true); bg.translate(0, bh / 2, 0);
+      at(new THREE.Mesh(bg, beamMat), 0, y + 0.034, 0, r);
     }
-    at(this.lensTip, 0, y + 0.034, 0, r);
+    const spike = (a: THREE.Vector3, b: THREE.Vector3, r0: number) => { // a tapered spine with a lit tip
+      const len = a.distanceTo(b), g = new THREE.CylinderGeometry(0.0012, r0, len, 6); g.translate(0, len / 2, 0);
+      const m = joint(new THREE.Mesh(g, GEN.trim)); m.position.copy(a); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); m.castShadow = true; r.add(m);
+      joint(at(box(0.008, 0.008, 0.008, studMat, 0.002), b.x, b.y - 0.004, b.z, r));
+    };
+    // deterministic unevenness, so the growth is awkward but the same every time
+    const jit = (k: number) => { const x = Math.sin(k * 127.1 + 31.7) * 43758.5453; return x - Math.floor(x); };
+    if (T >= 2) {
+      // the setting: three prongs rising round the eye from the head, each with a stud holding the projection
+      const pr = apex ? 0.17 : 0.088 + 0.008 * (T - 2), top = eyeY + eyeH / 2 + (apex ? 0.1 : 0.022);
+      for (let k = 0; k < 3; k++) {
+        const th = (60 + k * 120) * D, ux = Math.sin(th), uz = Math.cos(th);
+        const foot = new THREE.Vector3(ux * 0.1, y, uz * 0.1), knee = new THREE.Vector3(ux * pr, eyeY - eyeH * 0.4, uz * pr), tip = new THREE.Vector3(ux * pr * 0.86, top, uz * pr * 0.86);
+        r.add(joint(strut(foot, knee, apex ? 0.013 : 0.007, GEN.armor)), joint(strut(knee, tip, apex ? 0.011 : 0.006, GEN.armor)));
+        joint(at(box(apex ? 0.03 : 0.016, apex ? 0.03 : 0.016, apex ? 0.03 : 0.016, GEN.gunmetal, 0.003), knee.x, knee.y - 0.008, knee.z, r));
+        const stud = joint(at(box(0.012, 0.012, 0.006, studMat, 0.002), tip.x, tip.y - 0.012, tip.z, r)); stud.rotation.y = th;
+        if (T === 3) { // sensor spines grow out of the setting, uneven
+          for (let n = 0; n < (apex ? 4 : 2); n++) {
+            const e = 0.35 + jit(k * 7 + n) * (apex ? 0.9 : 0.8), sw = (jit(k * 13 + n * 3) - 0.5) * 0.9, len = (apex ? 0.12 : 0.05) + jit(k * 5 + n * 11) * (apex ? 0.16 : 0.07);
+            const from = n % 2 ? tip : knee.clone().lerp(tip, 0.55);
+            const dir = new THREE.Vector3(Math.sin(th + sw) * Math.cos(e), Math.sin(e), Math.cos(th + sw) * Math.cos(e));
+            spike(from, from.clone().addScaledVector(dir, len), apex ? 0.008 : 0.005);
+          }
+        }
+      }
+      if (apex) {
+        // the crown: heavy irregular plates leaning out round the eye (sides and back, never in front of it), lit seams, long spines
+        for (const [deg, hgt, lean] of [[100, 0.15, 0.35], [150, 0.19, 0.25], [210, 0.17, 0.3], [262, 0.13, 0.42]] as [number, number, number][]) {
+          const th = deg * D, g = at(new THREE.Group(), Math.sin(th) * 0.19, eyeY - 0.08, Math.cos(th) * 0.19, r);
+          g.rotation.y = th; g.rotation.x = -lean;
+          joint(at(box(0.07, hgt, 0.022, GEN.armor, 0.006), 0, 0, 0, g));
+          joint(at(box(0.006, hgt * 0.7, 0.004, studMat, 0.001), 0, hgt * 0.15, 0.012, g));
+          const tipW = new THREE.Vector3(0, hgt, 0); g.updateMatrix(); tipW.applyMatrix4(g.matrix);
+          spike(tipW, tipW.clone().add(new THREE.Vector3(Math.sin(th) * 0.06, 0.12 + jit(deg) * 0.1, Math.cos(th) * 0.06)), 0.01);
+        }
+      }
+    }
+    at(this.lensTip, 0, eyeY, 0, r); // the read strand starts at the pupil (moved there every frame)
 
     /* ------------------------------------------------------ collar + halo */
     if (T >= 2) {
@@ -280,7 +330,9 @@ export class Inspector extends Tower3D {
     const b = (0.5 + 0.5 * Math.sin(this.breath)) * (1 - this.focus);
     this.lensMat.emissiveIntensity += b * 0.9;
     this.trimMat.emissiveIntensity += b * 0.35;
-    for (const ir of this.irises) ir.scale.setScalar(1 - this.focus * 0.45 + b * 0.06);
+    // the eye: nervous glances when idle, wide with a hostile near, narrowed and steady when locked
+    this.eye.update(dt, t, this.alert, this.focus, target, 0.85 + 0.35 * this.alert + this.intake * 0.6 + b * 0.15);
+    this.lensTip.position.copy(this.root.worldToLocal(this.eye.pupilWorld()));
 
     // halo: idles slow and wide; spins up and contracts when locked
     if (this.halo) {
