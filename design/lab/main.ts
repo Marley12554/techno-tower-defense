@@ -12,6 +12,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildTower, type FireEvent, type Stage } from '../../src/render3d/towers';
+import { DeadlockGovernor, DeadlockHourglass } from '../../src/render3d/deadlock-concepts';
 import { ThrottlerR10 } from '../../src/render3d/legacy/r10-throttler';
 import { ThrottlerR11 } from '../../src/render3d/legacy/r11-throttler';
 import { SandboxR10 } from '../../src/render3d/legacy/r10-sandbox';
@@ -46,10 +47,10 @@ const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean;
   sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'SANDBOX I', ''], ['mk2', 'SANDBOX II', ''], ['cluster1', 'CLUSTER I', ''], ['cluster2', 'CLUSTER II · HIVE', ''], ['remote1', 'REMOTE I', ''], ['remote2', 'REMOTE II · BREACH', '']] },
 };
 /* Older rounds stay viewable for comparison, behind the ⋯ menu. */
-type Version = 'current' | 'apex' | 'r25' | 'r24' | 'r22' | 'r18' | 'r17' | 'r16' | 'r15' | 'r14' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
+type Version = 'current' | 'apex' | 'dlk' | 'r25' | 'r24' | 'r22' | 'r18' | 'r17' | 'r16' | 'r15' | 'r14' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
 const VERSIONS: Record<Lineage, { id: Version | '2d'; label: string }[]> = {
   inspector: [{ id: 'current', label: 'Current (round 10 · v3 Array lineage)' }, { id: 'r8a', label: 'Round 8 A · camera on a yoke' }, { id: 'r8b', label: 'Round 8 B · anxious robot' }, { id: 'r6', label: 'Round 6 · eye in a socket' }, { id: 'r5', label: 'Round 5 · camera on a yoke' }, { id: 'r4', label: 'Round 4 · first 3D' }, { id: '2d', label: 'Original 2D frames' }],
-  throttler: [{ id: 'current', label: 'Current (round 12 · data stream)' }, { id: 'r11', label: 'Round 11 · core on a rod' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
+  throttler: [{ id: 'dlk', label: 'Deadlock concepts (round 33) · A hourglass, B governor, beside Panopticon and Breach' }, { id: 'current', label: 'Current (round 32 · optical, being replaced)' }, { id: 'r11', label: 'Round 11 · core on a rod' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
   sandbox: [{ id: 'current', label: 'Current (round 26 · loader cradle, artillery pods)' }, { id: 'r25', label: 'Round 25 · gatling clusters' }, { id: 'apex', label: 'The four tier IV apexes side by side' }, { id: 'r24', label: 'Round 24 · lobber line (frogs)' }, { id: 'r22', label: 'Round 22 · Hive and Breach beside the III towers' }, { id: 'r18', label: 'Round 18 · box body, all tiers' }, { id: 'r17', label: 'Round 17 · mounted capsule' }, { id: 'r16', label: 'Round 16 · bare capsule' }, { id: 'r15', label: 'Round 15 · concepts A and B' }, { id: 'r14', label: 'Round 14 · glass prism' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
 };
 let version: Version = 'current';
@@ -199,7 +200,7 @@ function buildWorld(): void {
   world = new THREE.Group();
   scene.add(world);
   const L = LINEAGES[lineage];
-  const n = lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? 2 : lineage === 'sandbox' && (version === 'r18' || version === 'current' || version === 'r24' || version === 'r25') ? 6 : lineage === 'sandbox' ? 4 : L.stages.filter(([st]) => st !== 'mk4' || version === 'current').length;
+  const n = lineage === 'throttler' && version === 'dlk' ? 4 : lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? 2 : lineage === 'sandbox' && (version === 'r18' || version === 'current' || version === 'r24' || version === 'r25') ? 6 : lineage === 'sandbox' ? 4 : L.stages.filter(([st]) => st !== 'mk4' || version === 'current').length;
   const spacing = n > 3 ? 1.85 : 2.3;
   BW = Math.max(8.4, n * spacing + 1.6);
   BD = 5.6;
@@ -242,8 +243,11 @@ function buildWorld(): void {
   // round 15 compares two Sandbox body concepts side by side (A, B at Mk I and Mk II); rounds 13-14 have Mk I-II only
   const concepts = lineage === 'sandbox' && version === 'r15';
   const apexes = lineage === 'sandbox' && version === 'apex';
+  const dlk = lineage === 'throttler' && version === 'dlk';
   const blockouts = lineage === 'sandbox' && (version === 'apex' || version === 'r22');
-  const stages: [Stage, string, string][] = apexes
+  const stages: [Stage, string, string][] = dlk
+    ? [['mk4', 'INSPECTOR IV · PANOPTICON', 'FOR COMPARISON'], ['mk4', 'A · HOURGLASS', 'DEADLOCK CONCEPT'], ['mk4', 'B · GOVERNOR', 'DEADLOCK CONCEPT'], ['remote2', 'REMOTE II · BREACH', 'FOR COMPARISON']]
+    : apexes
     ? [['mk3', 'INSPECTOR IV · PANOPTICON', 'BLOCK-OUT'], ['mk3', 'THROTTLER IV · DEADLOCK', 'BLOCK-OUT'], ['cluster2', 'CLUSTER II · HIVE', 'BLOCK-OUT'], ['remote2', 'REMOTE II · BREACH', 'BLOCK-OUT']]
     : blockouts
     ? [['mk3', 'INSPECTOR III', 'FOR COMPARISON'], ['mk3', 'THROTTLER III', 'FOR COMPARISON'], ['cluster2', 'CLUSTER II · HIVE', 'BLOCK-OUT'], ['remote2', 'REMOTE II · BREACH', 'BLOCK-OUT']]
@@ -251,7 +255,7 @@ function buildWorld(): void {
     ? [['mk1', 'A · SANDBOX I', 'OCTANT CAPSULE'], ['mk2', 'A · SANDBOX II', 'OCTANT CAPSULE'], ['mk1', 'B · SANDBOX I', 'SPLIT MONOLITH'], ['mk2', 'B · SANDBOX II', 'SPLIT MONOLITH']]
     : lineage === 'sandbox' && (version === 'r17' || version === 'r16' || version === 'r13' || version === 'r14') ? L.stages.slice(0, 2) : version === 'r18' || (lineage === 'sandbox' && (version === 'current' || version === 'r24' || version === 'r25')) ? L.stages : L.stages.filter(([st]) => (!st.endsWith('2') || st === 'mk2') && (st !== 'mk4' || version === 'current'));
   slots = stages.map(([stage, name, nick], i) => {
-    const tower = apexes ? ([() => new PanopticonBlockout(), () => new DeadlockBlockout(), () => new HiveBlockout(), () => new BreachBlockout()][i]() as unknown as LabTower) : blockouts ? ([() => buildTower('inspector', 'mk3'), () => buildTower('throttler', 'mk3'), () => new HiveR22(), () => new BreachR22()][i]() as unknown as LabTower) : concepts ? (i >= 2 ? new SandboxMonolith(stage as Exclude<Stage, 'mk3'>) : new SandboxR15A(stage as Exclude<Stage, 'mk3'>)) as unknown as LabTower : makeTower(lineage, stage);
+    const tower = dlk ? ([() => new PanopticonBlockout(), () => new DeadlockHourglass(), () => new DeadlockGovernor(), () => new BreachBlockout()][i]() as unknown as LabTower) : apexes ? ([() => new PanopticonBlockout(), () => new DeadlockBlockout(), () => new HiveBlockout(), () => new BreachBlockout()][i]() as unknown as LabTower) : blockouts ? ([() => buildTower('inspector', 'mk3'), () => buildTower('throttler', 'mk3'), () => new HiveR22(), () => new BreachR22()][i]() as unknown as LabTower) : concepts ? (i >= 2 ? new SandboxMonolith(stage as Exclude<Stage, 'mk3'>) : new SandboxR15A(stage as Exclude<Stage, 'mk3'>)) as unknown as LabTower : makeTower(lineage, stage);
     const x = (i - (n - 1) / 2) * spacing;
     tower.root.position.set(x, 0, 0);
     world.add(tower.root);

@@ -39,7 +39,7 @@ const ease = (u: number): number => { const k = Math.min(1, Math.max(0, u)); ret
 const window4 = (t: number, a: number, b: number, c: number, d: number): number => (t < a || t > d ? 0 : t < b ? ease((t - a) / (b - a)) : t < c ? 1 : 1 - ease((t - c) / (d - c)));
 
 /** A square prism with chamfered corners (origin at the bottom center). */
-function chamfered(w: number, h: number, c: number, mat: THREE.Material): THREE.Mesh {
+export function chamfered(w: number, h: number, c: number, mat: THREE.Material): THREE.Mesh {
   const s = new THREE.Shape();
   const a = w / 2;
   s.moveTo(-a + c, -a); s.lineTo(a - c, -a); s.lineTo(a, -a + c); s.lineTo(a, a - c); s.lineTo(a - c, a); s.lineTo(-a + c, a); s.lineTo(-a, a - c); s.lineTo(-a, -a + c); s.closePath();
@@ -83,7 +83,7 @@ function cable(pts: THREE.Vector3[], r: number, mat: THREE.Material): THREE.Mesh
 }
 
 /** A hydraulic ram between two points in its parent's frame: a fixed-length body and a polished rod. */
-class Ram {
+export class Ram {
   private body: THREE.Mesh;
   private rod: THREE.Mesh;
   private gland: THREE.Mesh;
