@@ -217,6 +217,9 @@ abstract class Blockout extends Tower3D {
   /** True once the turret points at where its target will be. */
   protected aligned = false;
   private lastSeen: THREE.Vector3 | null = null;
+  private current: THREE.Vector3 | null = null;
+  /** The target the turret is actually tracking (the one `traverse` picked). */
+  protected target: THREE.Vector3 | null = null;
   private vel = new THREE.Vector3();
   private lastBearing = 0;
   private omega = 0;
@@ -232,19 +235,26 @@ abstract class Blockout extends Tower3D {
   protected traverse(dt: number, targets: THREE.Vector3[], rate: number, flight = 0.3): number {
     const tr = this.turret;
     if (!targets.length) {
-      this.aligned = false; this.lastSeen = null; this.dir = 0;
+      this.aligned = false; this.lastSeen = null; this.current = null; this.target = null; this.dir = 0;
       this.idleFor += dt;
       if (this.idleFor > 1.5) tr.rotation.y = turn(tr.rotation.y, 0, rate * 0.5, dt);
       return -1;
     }
     this.idleFor = 0;
-    const tgt = targets[0];
-    if (this.lastSeen && this.lastSeen.distanceTo(tgt) < 0.3 && dt > 0) this.vel.lerp(tgt.clone().sub(this.lastSeen).divideScalar(dt), 0.25);
+    // stick with the current target while it's still in range (the nearest-first list can swap two
+    // hostiles at a similar distance every frame, which made the turret flip back and forth)
+    let tgt = this.current && targets.includes(this.current) ? this.current : null;
+    if (!tgt && this.lastSeen) for (const t of targets) if (t.distanceTo(this.lastSeen) < 0.15) { tgt = t; break; }
+    const same = tgt !== null;
+    if (!tgt) tgt = targets[0];
+    this.current = tgt; this.target = tgt;
+    if (same && this.lastSeen && dt > 0) this.vel.lerp(tgt.clone().sub(this.lastSeen).divideScalar(dt), 0.2);
     else this.vel.set(0, 0, 0);
     this.lastSeen = tgt.clone();
     const aim = tgt.clone().addScaledVector(this.vel, flight);
     const bearing = this.yawTo(tr, aim);
-    if (dt > 0) this.omega += (wrap(bearing - this.lastBearing) / dt - this.omega) * 0.25;
+    if (!same) { this.lastBearing = bearing; this.omega = 0; this.dir = 0; } // a new target: start the estimate over
+    if (dt > 0) this.omega += (Math.max(-1.5, Math.min(1.5, wrap(bearing - this.lastBearing) / dt)) - this.omega) * 0.15;
     this.lastBearing = bearing;
     const diff = wrap(bearing - tr.rotation.y);
     if (Math.abs(diff) < 0.06) { // locked: track it
@@ -256,7 +266,9 @@ abstract class Blockout extends Tower3D {
       const tPos = rate - this.omega > 0.05 ? dPos / (rate - this.omega) : Infinity;
       const tNeg = rate + this.omega > 0.05 ? dNeg / (rate + this.omega) : Infinity;
       const best = tPos <= tNeg ? 1 : -1;
-      if (this.dir === 0 || (best !== this.dir && Math.min(tPos, tNeg) < 0.8 * (this.dir > 0 ? tPos : tNeg))) this.dir = best;
+      // commit to a direction once chosen: reverse only if the other way is clearly quicker and there's far to go
+      const mine = this.dir > 0 ? tPos : tNeg, other = this.dir > 0 ? tNeg : tPos, left = this.dir > 0 ? dPos : dNeg;
+      if (this.dir === 0 || (best !== this.dir && other < 0.6 * mine && left > 0.8)) this.dir = best;
       const remaining = this.dir > 0 ? dPos : dNeg;
       tr.rotation.y += this.dir * Math.min(rate * dt, remaining);
     }
@@ -822,7 +834,7 @@ export class RemoteRailgun extends Blockout {
     let want = 0.05;
     if (d >= 0) {
       const ax = this.gun.getWorldPosition(new THREE.Vector3());
-      want = Math.min(0.42, Math.max(-0.15, Math.atan2(ax.y - targets[0].y, Math.max(0.2, d - 0.1))));
+      want = Math.min(0.42, Math.max(-0.15, Math.atan2(ax.y - (this.target ?? targets[0]).y, Math.max(0.2, d - 0.1))));
     }
     this.pitch += Math.max(-0.6 * dt, Math.min(0.6 * dt, want - this.pitch));
     const T2 = this.tier === 2, period = 5;
