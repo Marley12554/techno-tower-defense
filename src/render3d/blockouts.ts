@@ -26,7 +26,7 @@
  */
 import * as THREE from 'three';
 import { GEN, ROLE, at, box, cyl, joint, strut } from './kit';
-import { Tower3D, turn } from './core';
+import { Tower3D, turn, wrap } from './core';
 import { Tesseract } from './tesseract';
 import { Inspector } from './inspector';
 import { Throttler } from './throttler';
@@ -187,7 +187,7 @@ abstract class Blockout extends Tower3D {
     }
     y += 0.022;
     at(cyl(floorR, 0.055, GEN.armor, 48), 0, y, 0, tr);
-    joint(at(cyl(floorR + 0.004, 0.01, GEN.trim, 48), 0, y + 0.045, 0, tr));
+    joint(at(cyl(floorR + 0.004, 0.01, GEN.trim, 48), 0, y + 0.041, 0, tr)); // kept below the floor's top face (they z-fought)
     joint(at(cyl(floorR + 0.002, 0.004, this.inlay, 48), 0, y + 0.02, 0, tr));
     return y + 0.055;
   }
@@ -205,13 +205,66 @@ abstract class Blockout extends Tower3D {
     this.cell.xw += dt * 0.8 * rate; this.cell.zw += dt * 0.5 * rate; this.cell.tumble += dt * 0.3 * rate;
     this.cell.update();
   }
-  /** Turns the turret toward the first target; returns its horizontal distance (or -1). */
-  protected traverse(dt: number, targets: THREE.Vector3[], rate: number): number {
-    if (!targets.length) return -1;
-    const want = this.yawTo(this.turret, targets[0]);
-    this.turret.rotation.y = turn(this.turret.rotation.y, want, rate, dt);
-    const w = this.turret.getWorldPosition(new THREE.Vector3());
-    return Math.hypot(targets[0].x - w.x, targets[0].z - w.z);
+  /** True once the turret points at where its target will be. */
+  protected aligned = false;
+  private lastSeen: THREE.Vector3 | null = null;
+  private vel = new THREE.Vector3();
+  private lastBearing = 0;
+  private omega = 0;
+  private dir = 0;
+  private idleFor = 0;
+  /**
+   * Aims the turret. It leads the target by `flight` seconds of its estimated motion, and picks the
+   * turning direction that meets the target soonest, not the shortest one: turning toward a target
+   * that is moving the same way means chasing it, so the longer way round can be quicker. After a
+   * while with nothing to shoot it returns to a neutral heading. Returns the horizontal distance to
+   * the aim point (or -1 with no target).
+   */
+  protected traverse(dt: number, targets: THREE.Vector3[], rate: number, flight = 0.3): number {
+    const tr = this.turret;
+    if (!targets.length) {
+      this.aligned = false; this.lastSeen = null; this.dir = 0;
+      this.idleFor += dt;
+      if (this.idleFor > 1.5) tr.rotation.y = turn(tr.rotation.y, 0, rate * 0.5, dt);
+      return -1;
+    }
+    this.idleFor = 0;
+    const tgt = targets[0];
+    if (this.lastSeen && this.lastSeen.distanceTo(tgt) < 0.3 && dt > 0) this.vel.lerp(tgt.clone().sub(this.lastSeen).divideScalar(dt), 0.25);
+    else this.vel.set(0, 0, 0);
+    this.lastSeen = tgt.clone();
+    const aim = tgt.clone().addScaledVector(this.vel, flight);
+    const bearing = this.yawTo(tr, aim);
+    if (dt > 0) this.omega += (wrap(bearing - this.lastBearing) / dt - this.omega) * 0.25;
+    this.lastBearing = bearing;
+    const diff = wrap(bearing - tr.rotation.y);
+    if (Math.abs(diff) < 0.06) { // locked: track it
+      tr.rotation.y = turn(tr.rotation.y, bearing, rate + Math.abs(this.omega), dt);
+      this.dir = 0;
+    } else {
+      // time to meet turning each way, given how fast the target sweeps round us
+      const dPos = diff > 0 ? diff : diff + Math.PI * 2, dNeg = Math.PI * 2 - dPos;
+      const tPos = rate - this.omega > 0.05 ? dPos / (rate - this.omega) : Infinity;
+      const tNeg = rate + this.omega > 0.05 ? dNeg / (rate + this.omega) : Infinity;
+      const best = tPos <= tNeg ? 1 : -1;
+      if (this.dir === 0 || (best !== this.dir && Math.min(tPos, tNeg) < 0.8 * (this.dir > 0 ? tPos : tNeg))) this.dir = best;
+      const remaining = this.dir > 0 ? dPos : dNeg;
+      tr.rotation.y += this.dir * Math.min(rate * dt, remaining);
+    }
+    this.aligned = Math.abs(wrap(bearing - tr.rotation.y)) < 0.08;
+    const w = tr.getWorldPosition(new THREE.Vector3());
+    return Math.hypot(aim.x - w.x, aim.z - w.z);
+  }
+  /**
+   * Advances a firing cycle, but holds it just before any firing moment until `ready` (a target in
+   * sight and the barrel on it): the tower loads and charges ahead of time and fires on alignment.
+   */
+  protected cycle(dt: number, period: number, fires: number[], ready: boolean): number {
+    const prev = this.t;
+    let nt = prev + dt;
+    for (const f of fires) if (prev < f && nt >= f && !ready) nt = f - 1e-4;
+    this.t = nt % period;
+    return prev;
   }
 }
 
@@ -281,6 +334,7 @@ export class SandboxMortar extends Blockout {
   private chanMat = driven(0.2);
   private P: (typeof MORTAR)[MortarStage];
   private cy: number;
+  private ready = false;
   constructor(readonly stage: MortarStage) {
     super(stage === 'mk1' ? 3 : 4);
     const P = (this.P = MORTAR[stage]);
@@ -399,10 +453,11 @@ export class SandboxMortar extends Blockout {
   }
   protected animate(dt: number, _t: number, targets: THREE.Vector3[]): void {
     // aim: turn toward the target and set a lob (nearer = steeper)
-    const d = this.traverse(dt, targets, this.stage === 'mk1' ? 1.2 : 0.9);
-    const want = d < 0 ? 0.95 : Math.min(1.2, Math.max(0.75, 1.25 - 0.08 * d));
+    const d = this.traverse(dt, targets, this.stage === 'mk1' ? 1.2 : 0.9, 1.0);
+    const want = d < 0 ? 0.6 : Math.min(1.2, Math.max(0.75, 1.25 - 0.08 * d)); // idle: a neutral, ready angle
     this.elev += Math.max(-0.5 * dt, Math.min(0.5 * dt, want - this.elev));
     this.kick = Math.max(0, this.kick - dt * 0.25);
+    this.ready = d >= 0 && this.aligned && Math.abs(want - this.elev) < 0.05;
     const prev = this.t;
     if (this.stage === 'mk1' || this.stage === 'mk2') this.single(dt, prev);
     else this.clustered(dt, prev);
@@ -410,7 +465,7 @@ export class SandboxMortar extends Blockout {
   }
   /** Sandbox I and II: build the cell, ram it up the tube, the coil fires it. */
   private single(dt: number, prev: number): void {
-    this.t = (this.t + dt) % 5.5;
+    void prev; prev = this.cycle(dt, 5.5, [1.95], this.ready);
     const t = this.t, c = this.cell, P = this.P;
     this.capMat.emissiveIntensity = t < 1.95 ? 0.3 + 1.6 * ease(t / 1.9) : 0.3 + 1.6 * (1 - ease((t - 1.95) / 0.3));
     this.coilMat.emissiveIntensity = 0.12 + 1.6 * window4(t, 1.4, 1.95, 1.95, 2.6);
@@ -435,7 +490,7 @@ export class SandboxMortar extends Blockout {
   /** Cluster I and Hive: build a tesseract, unfold it into its eight cubes, feed the tubes, fire. */
   private clustered(dt: number, prev: number): void {
     const hive = this.stage === 'cluster2', T = hive ? 6.5 : 7;
-    this.t = (this.t + dt) % T;
+    void prev; prev = this.cycle(dt, T, hive ? [2.4] : [3.2, 5.3], this.ready);
     const t = this.t, c = this.cell, C = new THREE.Vector3(0, this.cy, CHAMBER_Z);
     // build, then unfold into the net
     c.group.visible = t < 1.5;
@@ -507,6 +562,9 @@ export class RemoteRailgun extends Blockout {
   private arc: THREE.Mesh;
   private fly = 0;
   private END: number;
+  private flow = 0;
+  private railMat = driven(0.25);
+  private glints: THREE.Mesh[] = [];
   constructor(readonly tier: 1 | 2 = 2) {
     super();
     const T2 = tier === 2, END = (this.END = T2 ? 0.56 : 0.42);
@@ -541,7 +599,12 @@ export class RemoteRailgun extends Blockout {
       // the split tube: a half-shell rail housing, its flat inner face a conductor
       joint(at(halfShell(RR, len, sx, DOUBLE_GUN), sx * C, 0, zc, sl));
       joint(at(box(0.008, 2 * RR, len, GEN.trim, 0.002), sx * (C - 0.004), -RR, zc, sl));
-      joint(at(box(0.002, 0.006, len * 0.86, this.inlay, 0.0005), sx * (C - 0.0085), 0.022, zc + 0.03, sl));
+      joint(at(box(0.002, 0.006, len * 0.86, this.railMat, 0.0005), sx * (C - 0.0085), 0.022, zc + 0.03, sl)); // the conductor's lit strip
+      for (let k = 0; k < 2; k++) { // pulses of energy travelling down it
+        const gl = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.006, 0.08), new THREE.MeshBasicMaterial({ color: ROLE.area.clone().lerp(new THREE.Color('#ffffff'), 0.4), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+        gl.position.set(sx * (C - 0.004), 0.054, 0); sl.add(gl); this.glints.push(gl); // along the conductor's top edge, where the camera sees it
+      }
+      joint(at(box(0.004, 0.003, len * 0.92, this.railMat, 0.0005), sx * (C - 0.004), 0.05, zc + 0.01, sl)); // the conductor's lit top edge
       joint(at(box(0.07, 0.12, 0.04, GEN.armor, 0.008), sx * (C + 0.025), -0.06, -0.14, sl)); // rear end block
       joint(at(box(0.07, 0.12, 0.05, GEN.armor, 0.008), sx * (C + 0.025), -0.06, END, sl)); // muzzle tip
       // emitter arrays near the breech, and the beams they grip the cell with
@@ -618,7 +681,7 @@ export class RemoteRailgun extends Blockout {
   }
   protected animate(dt: number, _t: number, targets: THREE.Vector3[]): void {
     // aim: turn, and depress the barrel down onto traffic below it
-    const d = this.traverse(dt, targets, 0.9);
+    const d = this.traverse(dt, targets, 0.9, 0.25);
     let want = 0.05;
     if (d >= 0) {
       const ax = this.gun.getWorldPosition(new THREE.Vector3());
@@ -626,11 +689,10 @@ export class RemoteRailgun extends Blockout {
     }
     this.pitch += Math.max(-0.6 * dt, Math.min(0.6 * dt, want - this.pitch));
     const T2 = this.tier === 2, period = T2 ? 5 : 4;
-    const prev = this.t;
-    this.t = (this.t + dt) % period;
-    const t = this.t, c = this.cell;
-    // the timeline: [load] > form (beams grip, it unfolds, capacitors charge) > fire
+    // the timeline: [load] > form (beams grip, it unfolds, capacitors charge) > fire; it holds charged until on target
     const formAt = T2 ? 1.45 : 0, fireAt = T2 ? 2.3 : 1.6;
+    const prev = this.cycle(dt, period, [fireAt], d >= 0 && this.aligned && Math.abs(want - this.pitch) < 0.04);
+    const t = this.t, c = this.cell;
     if (T2) {
       const open = window4(t, 0, 0.45, 0.95, 1.45);
       this.block.position.z = -0.12 - 0.1 * open;
@@ -652,6 +714,16 @@ export class RemoteRailgun extends Blockout {
     // charging and firing: capacitors build, the coils fire in sequence ahead of the cell, current arcs behind it
     const charge = t < fireAt ? ease((t - formAt * 0.5) / (fireAt - formAt * 0.5)) : 1 - ease((t - fireAt) / 0.25) + ease((t - fireAt - 0.6) / (period - fireAt - 0.8));
     this.capMat.emissiveIntensity = 0.3 + 1.6 * Math.min(1, Math.max(0, charge));
+    // energy flows down the rails all the time: slow when idle, quicker and brighter as it charges
+    const ch = Math.min(1, Math.max(0, charge));
+    this.flow += dt * (0.22 + 0.33 * ch);
+    this.railMat.emissiveIntensity = 0.25 + 1.1 * ch;
+    const span = this.END + 0.1;
+    this.glints.forEach((gl, k) => {
+      const u = (this.flow + (k % 2) * 0.5) % 1;
+      gl.position.z = -0.1 + u * span;
+      (gl.material as THREE.MeshBasicMaterial).opacity = (0.35 + 0.55 * ch) * Math.sin(u * Math.PI);
+    });
     const ft = t - fireAt;
     if (ft >= 0 && ft < 0.32) {
       const u = ft / 0.32;
@@ -666,7 +738,10 @@ export class RemoteRailgun extends Blockout {
     for (const k of this.coils) {
       const pre = k.z === 0.08 ? window4(t, fireAt - 0.5, fireAt, fireAt, fireAt + 0.3) : 0;
       const pass = ft >= 0 && ft < 0.6 ? Math.exp(-(((this.fly - k.z) / 0.06) ** 2)) * Math.max(0, 1 - ft / 0.6) : 0;
-      k.mat.emissiveIntensity = 0.1 + 1.8 * Math.max(pre, pass);
+      // the windings pick up the energy flowing past them (soft swells, never a flash)
+      let hum = 0;
+      for (let g = 0; g < 2; g++) hum = Math.max(hum, Math.exp(-(((-0.1 + ((this.flow + g * 0.5) % 1) * span - k.z) / 0.05) ** 2)));
+      k.mat.emissiveIntensity = 0.1 + 1.8 * Math.max(pre, pass) + (0.15 + 0.35 * ch) * hum;
     }
     if (prev < fireAt && t >= fireAt) this.recoil = T2 ? 0.045 : 0.035;
     this.recoil = Math.max(0, this.recoil - dt * 0.07);
