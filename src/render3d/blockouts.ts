@@ -370,6 +370,8 @@ export class SandboxMortar extends Blockout {
   private ready = false;
   private rams: { ram: Ram; a: THREE.Vector3; b: [number, number, number] }[] = [];
   private loader: LoaderArm | null = null;
+  private tube = new THREE.Group();
+  private recoil = 0;
   private cubes: THREE.LineSegments[] = [];
   private shuttle = new THREE.Group();
   private drum = new THREE.Group();
@@ -419,7 +421,8 @@ export class SandboxMortar extends Blockout {
     let T: THREE.Vector3, Pv: THREE.Vector3, top: number, jaw: number, off: number, rest: number;
     if (!pod) {
       // ---- the mortar: breech with the launch coil inside, a short fat barrel
-      const mk2 = stage === 'mk2', bw = mk2 ? 0.18 : 0.14, bh = mk2 ? 0.13 : 0.12, r = mk2 ? 0.058 : 0.05, L = mk2 ? 0.24 : 0.2;
+      // Sandbox II keeps Sandbox I's size: its upgrade is machinery, not scale
+      const mk2 = stage === 'mk2', bw = mk2 ? 0.15 : 0.14, bh = 0.12, r = 0.05, L = mk2 ? 0.21 : 0.2;
       this.muzzle = 0.02 + L;
       at(box(bw, bh, 0.16, GEN.armor, 0.012), 0, -bh / 2, -0.06, g);
       joint(at(box(bw + 0.006, 0.01, 0.164, GEN.trim, 0.003), 0, bh / 2 - 0.016, -0.06, g));
@@ -429,28 +432,32 @@ export class SandboxMortar extends Blockout {
         joint(at(box(0.004, 0.07, 0.1, GEN.gunmetalDark, 0.001), sx * (bw / 2 + 0.002), -0.045, -0.07, g));
         for (let k = 0; k < 3; k++) joint(at(box(0.003, 0.007, 0.085, this.coilMat, 0.001), sx * (bw / 2 + 0.004), -0.03 + k * 0.02, -0.07, g));
       }
-      at(cylZ(r, L, GEN.gunmetal, 28), 0, 0, 0.02 + L / 2, g);
+      // the barrel (Sandbox II: on a recoil slide, so it's its own group), a dark bore, the muzzle lip
+      at(this.tube, 0, 0, 0, g);
+      at(cylZ(r, L, GEN.gunmetal, 28), 0, 0, 0.02 + L / 2, this.tube);
       // the lip stands 4 mm proud of the barrel's end and the bore sits just in front of it, so no two faces share a plane
-      joint(at(cylZ(r - 0.012, 0.002, GEN.gunmetalDark, 24), 0, 0, 0.02 + L + 0.0055, g));
-      if (!mk2) joint(at(cylZ(r + 0.008, 0.025, GEN.trim, 28), 0, 0, 0.02 + L - 0.0085, g)); // muzzle lip
-      else {
-        // a slotted armor sleeve with lengthwise cooling fins, recoil cylinders on top, a muzzle brake
-        joint(at(cylZ(r + 0.012, L * 0.62, GEN.armor, 28), 0, 0, 0.02 + L * 0.38, g));
-        for (let k = 0; k < 8; k++) {
-          const a = (k / 8) * Math.PI * 2 + Math.PI / 8, s = at(new THREE.Group(), 0, 0, 0.02 + L * 0.38, g);
-          s.rotation.z = a;
-          if (Math.abs(Math.sin(a)) > 0.9) { joint(at(box(0.006, 0.026, L * 0.5, GEN.trim, 0.002), 0, r + 0.012, 0, s)); } // fins on the sides
-          else joint(at(box(0.008, 0.003, L * 0.5, GEN.gunmetalDark, 0.001), 0, r + 0.0125, 0, s)); // vent slots
+      joint(at(cylZ(r - 0.012, 0.002, GEN.gunmetalDark, 24), 0, 0, 0.02 + L + 0.0055, this.tube));
+      joint(at(cylZ(r + 0.008, 0.025, GEN.trim, 28), 0, 0, 0.02 + L - 0.0085, this.tube));
+      if (mk2) {
+        // the recoil system: the barrel rides an armored cradle and slides back on every shot, braked by two
+        // hydraulic recoil cylinders along its top whose rods clamp to it; a yoke across them carries the loader
+        at(box(2 * r + 0.034, 0.024, L * 0.78, GEN.armor, 0.006), 0, -(r + 0.024), 0.02 + L * 0.42, g); // cradle
+        for (const sx of [-1, 1]) {
+          joint(at(box(0.012, 0.04, L * 0.78, GEN.gunmetal, 0.003), sx * (r + 0.011), -(r + 0.006), 0.02 + L * 0.42, g)); // cradle cheeks
+          joint(at(cylZ(0.015, L * 0.5, GEN.gunmetal, 14), sx * 0.046, r + 0.008, 0.02 + L * 0.3, g)); // recoil cylinder
+          joint(at(box(0.004, 0.004, L * 0.42, this.inlay, 0.001), sx * 0.046, r + 0.023, 0.02 + L * 0.3, g)); // its lit pressure line
+          joint(at(cylZ(0.006, 0.05, GEN.fin, 10), sx * 0.046, r + 0.008, 0.02 + L * 0.55 + 0.01, this.tube)); // rod
+          joint(at(box(0.026, 0.02, 0.02, GEN.trim, 0.004), sx * 0.046, r - 0.002, 0.02 + L * 0.68, this.tube)); // clamp on the barrel
         }
-        for (const sx of [-1, 1]) joint(at(cylZ(0.015, L * 0.6, GEN.gunmetal, 14), sx * 0.052, r + 0.006, 0.02 + L * 0.36, g));
-        // a heavy round muzzle lip with two side vent ports (no square brake over the bore)
-        joint(at(cylZ(r + 0.013, 0.032, GEN.armor, 28), 0, 0, 0.02 + L - 0.012, g));
-        for (const sx of [-1, 1]) joint(at(box(0.004, 0.018, 0.02, GEN.gunmetalDark, 0.001), sx * (r + 0.014), -0.009, 0.02 + L - 0.016, g));
+        joint(at(box(0.12, 0.016, 0.03, GEN.armor, 0.004), 0, r + 0.022, 0.15, g)); // yoke
+        // the coil also shows through a lit grille on the breech's top
+        joint(at(box(bw * 0.6, 0.004, 0.09, GEN.gunmetalDark, 0.001), 0, bh / 2 + 0.001, -0.07, g));
+        for (let k = 0; k < 3; k++) joint(at(box(0.006, 0.003, 0.08, this.coilMat, 0.001), -0.025 + k * 0.025, bh / 2 + 0.004, -0.07, g));
       }
-      top = r; jaw = mk2 ? 0.07 : 0.05; off = mk2 ? 0.07 : 0.05; rest = mk2 ? -1.45 : -1.5;
-      // the pivot sits high and forward so the arm passes over the muzzle (and Sandbox II's brake) on its way
-      Pv = new THREE.Vector3(0, r + (mk2 ? 0.11 : 0.1), mk2 ? 0.2 : 0.17);
-      T = new THREE.Vector3(0, 0, this.muzzle + (mk2 ? 0.14 : 0.1));
+      top = mk2 ? r + 0.038 : r; jaw = mk2 ? 0.07 : 0.05; off = mk2 ? 0.07 : 0.05; rest = mk2 ? -1.2 : -1.5;
+      // the pivot sits high and forward so the arm passes over the muzzle on its way
+      Pv = new THREE.Vector3(0, r + (mk2 ? 0.11 : 0.1), mk2 ? 0.15 : 0.17);
+      T = new THREE.Vector3(0, 0, this.muzzle + (mk2 ? 0.12 : 0.1));
     } else {
       // ---- the artillery pod: a long armored body, square ports in its face
       const hive = stage === 'cluster2', W = hive ? 0.36 : 0.2, H = hive ? 0.2 : 0.18, z0 = hive ? -0.18 : -0.14, z1 = hive ? 0.24 : 0.22, zc = (z0 + z1) / 2, Lp = z1 - z0;
@@ -553,7 +560,9 @@ export class SandboxMortar extends Blockout {
       c.unfold = 0; c.scale = 0.5;
       c.group.position.set(0, 0, this.muzzle + 0.03 + ((t - 2.8) / 0.45) * 0.6);
     }
-    if (prev < 2.8 && this.t >= 2.8) this.kick = 0.04;
+    if (prev < 2.8 && this.t >= 2.8) { this.kick = 0.04; if (this.stage === 'mk2') this.recoil = 0.035; }
+    this.recoil = Math.max(0, this.recoil - dt * 0.08); // the barrel runs back out on its slide
+    this.tube.position.z = -this.recoil;
     this.spin(dt, t < 1.0 ? 1 : 2);
   }
   /**
