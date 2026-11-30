@@ -298,6 +298,30 @@ export class Inspector extends Tower3D {
       r.add(joint(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([c0, c1, c2]), 16, 0.011, 8), GEN.rubber)));
       if (deg === 270) antenna = new THREE.Vector3(Math.sin(a) * (cabR + 0.02), lowY + CAB_H + 0.012, Math.cos(a) * (cabR + 0.02) - 0.045);
     }
+    /* --------------------------------------------- IV: the observation gallery */
+    // Panopticon is the watchtower: a wide octagonal gallery rings the top of the upper stage, resting on
+    // the two cabinets and braced back to the stage, its parapet a ring of lit watch slits
+    if (apex) {
+      const gY = lowY + CAB_H + 0.012, gR = 0.31, gH = 0.026, wallH = 0.055;
+      joint(at(prism(8, gR, gH, GEN.armor), 0, gY, 0, r));
+      joint(at(prism(8, gR + 0.004, 0.006, GEN.trim), 0, gY + gH - 0.008, 0, r));
+      const ap = gR * Math.cos(Math.PI / 8), len = 2 * gR * Math.sin(Math.PI / 8);
+      for (let k = 0; k < 8; k++) {
+        const a = k * 45 * D, w = at(new THREE.Group(), Math.sin(a) * (ap - 0.008), gY + gH, Math.cos(a) * (ap - 0.008), r);
+        w.rotation.y = a;
+        joint(at(box(len * 0.92, wallH, 0.014, GEN.gunmetal, 0.003), 0, 0, 0, w));
+        joint(at(box(len * 0.96, 0.007, 0.018, GEN.trim, 0.002), 0, wallH - 0.004, 0, w));
+        for (const sx of [-1, 1]) joint(at(box(0.016, 0.026, 0.003, studMat, 0.001), sx * len * 0.2, 0.016, 0.0075, w)); // watch slits
+        const post = joint(at(box(0.02, wallH + 0.014, 0.02, GEN.armor, 0.003), Math.sin(a + 22.5 * D) * gR * 0.985 - Math.sin(a) * (ap - 0.008), -0.002, Math.cos(a + 22.5 * D) * gR * 0.985 - Math.cos(a) * (ap - 0.008), w));
+        post.rotation.y = 22.5 * D;
+      }
+      // brackets from the upper stage out under the gallery (between the cabinets and the arms)
+      for (const deg of [0, 120, 240]) {
+        const a = deg * D;
+        r.add(joint(strut(new THREE.Vector3(Math.sin(a) * 0.15, gY - 0.09, Math.cos(a) * 0.15), new THREE.Vector3(Math.sin(a) * 0.27, gY - 0.002, Math.cos(a) * 0.27), 0.011, GEN.gunmetal)));
+      }
+      antenna = new THREE.Vector3(Math.sin(240 * D) * (ap - 0.01), gY + gH + wallH, Math.cos(240 * D) * (ap - 0.01));
+    }
     /* ----------------------------------------------------------- antenna */
     if (antenna) {
       const { x: ax, y: ay, z: az } = antenna;
