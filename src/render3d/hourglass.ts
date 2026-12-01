@@ -1,24 +1,25 @@
 /**
- * Throttler (round 34): the Hourglass Regulator, designed from the apex backwards. An hourglass is the
- * universal "wait" symbol, which is what a rate limiter tells traffic. The glass is the payload, never the
- * tower: two bulbs of light (containment shells with machined ribs, heavy bolted end caps) held by heavy,
- * precise machinery that owns the silhouette.
+ * Throttler (round 35): the Hourglass Regulator, designed from the apex backwards. An hourglass is the
+ * universal "wait" symbol, which is what a rate limiter tells traffic. It is sealed: it isn't a pipe the
+ * traffic runs through, it is the rate window the throttle counts against. Real rate limiters allow so much
+ * per window and start a new window when it runs out; here the window runs down as bars of light step
+ * through the neck, and when the top is empty the whole hourglass turns over on its trunnions (the
+ * signature move: calm, heavy, inevitable) and a new window begins. The iris in the neck collar is what
+ * lets traffic through at that pace. Throttling, it tightens and the steps come slower; Deadlock (Grind):
+ * four hydraulic clamps squeeze the collar harder the longer hostiles stay, so each window stretches longer
+ * and lets less through; the clamps release for the flip and re-engage after it.
  *
- * The light is the traffic, and it has a full path: from Mk II it is drawn in from the field up conduits in
- * the corner posts, along the crown arms and down the pour nozzle into the top bulb (the queue); it is
- * metered through the neck, where the real iris sits in a heavy collar; it collects in the lower bulb and
- * drains out through a socket in the plinth along lit channels back to the route. Throttling, the iris
- * tightens and the fall thins into evenly spaced drops. When the top runs out, the whole hourglass turns
- * over on its trunnions: the signature move (calm, heavy, inevitable). Deadlock (Grind): four hydraulic
- * clamps squeeze the collar harder the longer hostiles stay, the neck narrows toward a trickle and the
- * queue backs up; the clamps release for the flip and re-engage after it.
+ * The glass is the payload, never the tower: faceted, straight-sided bulbs (the computer icon's hourglass,
+ * not a flask) with a machined rib on every facet edge, heavy bolted end caps, and inside, a stack of crisp
+ * octagonal bars of light with dark gaps (a loading bar, never liquid, never loose blocks). The top bar thins
+ * in steps; each step drops through the neck as a compact pulse and builds a bar up from the bottom cap.
  *
  * Growth (the bright part, the upper bulb and the neck, climbs every tier):
  *   I   a small hourglass on trunnions in a two-stand cradle, on the light plinth; a plain collar, 9 blades
- *   II  full plinth; taller hourglass; four corner posts with intake conduits, the crown and pour nozzle;
- *       a toothed collar with a drive unit; the outflow socket and channels
- *   III taller again; lens heads on the post tops cast the amplifier curtain (+25% in the field)
- *   IV  Deadlock: taller still; the four clamps; lit crown bands
+ *   II  full plinth; taller hourglass; four corner posts with status strips, joined by the crown arms and
+ *       hub over the top; a toothed collar with a drive unit; braced stands
+ *   III taller again; the posts rise into masts whose lens heads cast the amplifier curtain (+25% in the field)
+ *   IV  Deadlock: taller still; the four clamps on armored post sleeves; lit crown bands
  */
 import * as THREE from 'three';
 import { GEN, ROLE, at, box, cyl, joint, ring, strut } from './kit';
@@ -39,8 +40,6 @@ const SPEC = {
 } as const;
 const NECK_R = 0.026, CAP_T = 0.035, PY = 0.25; // neck opening, end cap thickness, corner post offset
 
-type Slot = { x: number; y: number; z: number; yaw: number };
-
 export class ThrottlerHourglass extends Tower3D {
   /** Mk III on: malware in the falling light is exposed (+25%); the lab shows the violet cracks. */
   readonly amplifies: boolean;
@@ -48,14 +47,13 @@ export class ThrottlerHourglass extends Tower3D {
   private rot = 0;
   private iris: Aperture;
   private hole: number;
-  /** The packets: small lit cubes stacked in the bulbs (data, never liquid), one instanced mesh per bulb. */
-  private pkA!: THREE.InstancedMesh;
-  private pkB!: THREE.InstancedMesh;
-  private slots: Slot[] = [];
-  private orderTop: number[] = [];
-  private orderBot: number[] = [];
-  private topN = 0;
-  private botN = 0;
+  /** The window: bars of light in each bulb (slot k counts out from the neck), and the amount on top and below, in steps. */
+  private barsA: THREE.Mesh[] = [];
+  private barsB: THREE.Mesh[] = [];
+  private barY: number[] = [];
+  private barT = 0;
+  private topQ = 0;
+  private botQ = 0;
   private drops: { m: THREE.Mesh; y: number; v: number; u: number }[] = [];
   private dropT = 0;
   private state: 'run' | 'release' | 'flip' | 'engage' = 'run';
@@ -65,10 +63,6 @@ export class ThrottlerHourglass extends Tower3D {
   private breath = Math.random() * 6;
   private clamps: { ram: Ram; anchor: THREE.Vector3; jaw: THREE.Group; d: THREE.Vector3 }[] = [];
   private clampU = 1;
-  private intake: { m: THREE.Mesh; path: THREE.Vector3[]; u: number }[] = [];
-  private outflow: { m: THREE.Mesh; dir: number; u: number }[] = [];
-  private inT = 0;
-  private outT = 0;
   private lenses: THREE.Object3D[] = [];
   private falls: { u: Record<string, { value: unknown }>; lens: THREE.Object3D }[] = [];
   private field: THREE.Mesh;
@@ -162,7 +156,7 @@ export class ThrottlerHourglass extends Tower3D {
         for (let i = 1; i < v.length; i++) hg.add(joint(strut(v[i - 1], v[i], lit ? 0.0035 : 0.0045, lit ? this.litMat : GEN.trim)));
       }
       joint(at(ring(S.R + 0.006, 0.004, GEN.trim, 8), 0, sgn * y1, 0, hg)).rotation.y = Math.PI / 8; // the shoulder band
-      // the end cap: a heavy bolted disc with an inlet ring (the pour comes in here when this end is up)
+      // the end cap: a heavy bolted disc with an inlet ring 
       const cy = sgn * S.H;
       at(cyl(S.capR, CAP_T, GEN.armor, 40), 0, sgn > 0 ? cy : cy - CAP_T, 0, hg);
       joint(at(ring(S.capR + 0.001, 0.005, GEN.trim, 48), 0, sgn > 0 ? cy + CAP_T : cy - CAP_T, 0, hg));
@@ -173,52 +167,47 @@ export class ThrottlerHourglass extends Tower3D {
       }
       joint(at(cyl(S.capR * 0.98, 0.01, GEN.gunmetal, 40), 0, sgn > 0 ? cy - 0.01 : cy, 0, hg)); // where the bulb seats in the cap
     }
-    // the packets: slots on a grid inside the bulb's shape; the top bulb fills up from the neck, the bottom one heaps up from its cap
-    const c = T === 1 ? 0.022 : 0.027, rAt = (y: number) => (y < y1 ? NECK_R + (S.R - NECK_R) * (y - 0.03) / (y1 - 0.03) : S.R + (S.capR * 0.96 - S.R) * (y - y1) / (S.H - y1));
-    for (let y = 0.03 + c * 0.6; y < S.H - c * 0.5; y += c) {
-      const lim = rAt(y) * 0.9 - c * 0.55;
-      for (let x = -S.R; x <= S.R; x += c) for (let z = -S.R; z <= S.R; z += c) {
-        const xx = x + c / 2, zz = z + c / 2;
-        if (Math.hypot(xx, zz) < lim) this.slots.push({ x: xx, y, z: zz, yaw: Math.random() * 0.6 - 0.3 });
+    // the window: octagonal bars of light shaped to the glass, with dark gaps between them
+    const K = [6, 7, 8, 9][T - 1], pitch = (S.H - 0.04) / K;
+    this.barT = pitch * 0.5;
+    const rAt = (y: number) => (y < y1 ? NECK_R + (S.R - NECK_R) * (y - 0.03) / (y1 - 0.03) : S.R + (S.capR * 0.96 - S.R) * (y - y1) / (S.H - y1));
+    const barMat = new THREE.MeshStandardMaterial({ color: '#1c1534', emissive: COL.clone(), emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
+    const edgeMat = new THREE.MeshBasicMaterial({ color: COL.clone().multiplyScalar(1.9) });
+    for (let k = 0; k < K; k++) {
+      const yc = 0.035 + (k + 0.5) * pitch, rr = Math.max(0.008, Math.min(rAt(yc - pitch * 0.31), rAt(yc + pitch * 0.31)) * 0.84);
+      this.barY.push(yc);
+      const g = new THREE.CylinderGeometry(rr, rr, this.barT, 8);
+      for (const [list, sgn] of [[this.barsA, 1], [this.barsB, -1]] as [THREE.Mesh[], number][]) {
+        const m = new THREE.Mesh(g, barMat); m.position.y = sgn * yc; hg.add(m); list.push(m);
+        for (const ey of [1, -1]) { // a bright octagonal edge at each rim, so the stack reads as separate segments
+          const e = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.0028, 4, 8).rotateX(Math.PI / 2), edgeMat);
+          e.position.y = ey * this.barT * 0.5; m.add(e);
+        }
       }
     }
-    const idx = this.slots.map((_, i) => i);
-    this.orderTop = [...idx].sort((a, b) => this.slots[a].y - this.slots[b].y);
-    this.orderBot = [...idx].sort((a, b) => (S.H - this.slots[a].y + 0.8 * Math.hypot(this.slots[a].x, this.slots[a].z)) - (S.H - this.slots[b].y + 0.8 * Math.hypot(this.slots[b].x, this.slots[b].z)));
-    const total = Math.floor(this.slots.length * 0.55);
-    this.topN = Math.round(total * 0.85); this.botN = total - this.topN;
-    const pkMat = new THREE.MeshStandardMaterial({ color: '#3b2d66', emissive: COL.clone(), emissiveIntensity: 0.45, metalness: 0.3, roughness: 0.35 });
-    const pkGeo = new THREE.BoxGeometry(c * 0.64, c * 0.64, c * 0.64);
-    this.pkA = new THREE.InstancedMesh(pkGeo, pkMat, this.slots.length);
-    this.pkB = new THREE.InstancedMesh(pkGeo, pkMat, this.slots.length);
-    hg.add(this.pkA, this.pkB);
-    this.place(this.pkA, this.orderTop, 1);
-    this.place(this.pkB, this.orderBot, -1);
-    // packets dropping through the neck, one at a time (world-fixed: they always fall down)
-    for (let i = 0; i < 10; i++) {
-      const m = new THREE.Mesh(pkGeo, pkMat); m.visible = false; r.add(m);
+    const steps = 4, total = Math.round(K * 0.62) * steps; // each bar steps down in quarters
+    this.topQ = Math.round(total * 0.8); this.botQ = total - this.topQ;
+    // pulses dropping through the neck, one per step (world-fixed: they always fall down)
+    const pulseGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.012, 8), pulseMat = new THREE.MeshBasicMaterial({ color: COL.clone().multiplyScalar(1.8) });
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(pulseGeo, pulseMat); m.visible = false; r.add(m);
       this.drops.push({ m, y: 0, v: 0, u: -1 });
     }
 
-    /* ------------------------------------- Mk II on: corner posts, crown, nozzle */
+    /* -------------------------------------- Mk II on: corner posts and the crown */
     if (T >= 2) {
-      const top = S.post, nozY = S.neck + Math.hypot(S.H + CAP_T, S.capR) + 0.012;
+      const top = S.post;
       for (let k = 0; k < 4; k++) {
         const a = 45 * D + k * 90 * D, px = Math.sin(a) * PY * Math.SQRT2, pz = Math.cos(a) * PY * Math.SQRT2;
         const g = at(new THREE.Group(), px, 0.075, pz, r); g.rotation.y = a; // local +Z outward
         joint(at(chamfered(0.085, 0.025, 0.02, GEN.gunmetal), 0, 0, 0, g));
         at(box(0.055, top - 0.075, 0.055, GEN.armor, 0.008), 0, 0.02, 0, g);
-        joint(at(box(0.007, top - 0.2, 0.004, this.litMat, 0.001), 0, 0.06, -0.0285, g)); // intake conduit (inner face)
+        joint(at(box(0.007, top - 0.2, 0.004, this.litMat, 0.001), 0, 0.06, -0.0285, g)); // status strip (inner face)
         joint(at(box(0.062, 0.012, 0.062, GEN.trim, 0.003), 0, top - 0.075 - 0.004, 0, g));
         // crown arm from the post top to the hub over the hourglass
         const a0 = new THREE.Vector3(px, top - 0.012, pz), a1 = new THREE.Vector3(Math.sin(a) * 0.05, top - 0.012, Math.cos(a) * 0.05);
         r.add(joint(strut(a0, a1, 0.014, GEN.armor)));
         r.add(joint(strut(a0.clone().setY(top + 0.004), a1.clone().setY(top + 0.004), 0.003, this.litMat)));
-        const path = [new THREE.Vector3(px - Math.sin(a) * 0.031, 0.12, pz - Math.cos(a) * 0.031), new THREE.Vector3(px - Math.sin(a) * 0.031, top - 0.02, pz - Math.cos(a) * 0.031), new THREE.Vector3(Math.sin(a) * 0.05, top + 0.006, Math.cos(a) * 0.05), new THREE.Vector3(0, nozY + 0.004, 0)];
-        for (let i = 0; i < 3; i++) {
-          const m = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.012), new THREE.MeshBasicMaterial({ color: COL.clone().multiplyScalar(2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-          m.visible = false; r.add(m); this.intake.push({ m, path, u: -1 });
-        }
         if (T >= 3) { // the post rises above the crown into a mast; its lens head faces out and down (the amplifier curtain)
           const mast = T === 4 ? 0.12 : 0.1;
           joint(at(box(0.04, mast, 0.04, GEN.gunmetal, 0.006), 0, top - 0.075, 0, g));
@@ -244,24 +233,13 @@ export class ThrottlerHourglass extends Tower3D {
           this.clamps.push({ ram: new Ram(r, 0.1, 0.023), anchor, jaw, d });
         }
       }
-      // the hub and the pour nozzle over the top cap
+      // the hub where the crown arms meet over the hourglass
       at(cyl(0.055, 0.03, GEN.armor, 32), 0, top - 0.028, 0, r);
       joint(at(ring(0.056, 0.004, GEN.trim, 40), 0, top + 0.002, 0, r));
       joint(at(ring(0.04, 0.004, T === 4 ? this.collarMat : this.litMat, 32), 0, top + 0.003, 0, r));
-      at(cyl(0.016, top - 0.028 - nozY, GEN.trim, 16, 0.022), 0, nozY, 0, r);
-      joint(at(ring(0.017, 0.003, this.collarMat, 20), 0, nozY + 0.004, 0, r));
       if (T === 4) for (let k = 0; k < 4; k++) { // lit bands round the post tops
         const a = 45 * D + k * 90 * D;
         joint(at(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.006, 0.06), this.collarMat), Math.sin(a) * PY * Math.SQRT2, top - 0.05, Math.cos(a) * PY * Math.SQRT2, r)).rotation.y = a;
-      }
-      // the outflow: a socket in the plinth under the hourglass and lit channels to the front and back edges
-      joint(at(ring(0.05, 0.005, this.litMat, 32), 0, y0 + 0.001, 0, r));
-      for (const sz of [-1, 1]) {
-        joint(at(box(0.012, 0.004, 0.33, this.litMat, 0.001), 0, y0 - 0.039, sz * 0.26, r));
-        for (let i = 0; i < 3; i++) {
-          const m = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.006, 0.028), new THREE.MeshBasicMaterial({ color: COL.clone().multiplyScalar(2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-          m.visible = false; r.add(m); this.outflow.push({ m, dir: sz, u: -1 });
-        }
       }
     }
 
@@ -286,24 +264,26 @@ export class ThrottlerHourglass extends Tower3D {
     this.field.renderOrder = 2;
   }
 
-  /** Writes the bulb's packets in the order they fill: the first `count` instances are the ones shown. */
-  private place(mesh: THREE.InstancedMesh, order: number[], sgn: number): void {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
-    order.forEach((si, i) => {
-      const sl = this.slots[si];
-      m.compose(p.set(sl.x, sgn * sl.y, sl.z), q.setFromEuler(e.set(0, sl.yaw, 0)), one);
-      mesh.setMatrixAt(i, m);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-  }
-  /** Height above the bottom cap of the next free place on the heap. */
-  private heapTop(): number {
-    const i = Math.min(this.botN, this.orderBot.length - 1);
-    return this.S.H - this.slots[this.orderBot[i]].y;
+  /**
+   * Shows `q` steps of bars in one bulb. `sgn` is which side of the hourglass the bulb is on (+1 = its +y half);
+   * the top bulb stacks from the neck out, the bottom one from the cap in; the bar at the surface is partial.
+   */
+  private showBars(bars: THREE.Mesh[], sgn: number, q: number, top: boolean): void {
+    const K = bars.length, full = Math.floor(q / 4), part = (q % 4) / 4;
+    for (let k = 0; k < K; k++) {
+      const n = top ? k : K - 1 - k; // how many bars down the stack this slot is
+      const f = n < full ? 1 : n === full ? part : 0, m = bars[k];
+      m.visible = f > 0.01;
+      if (!m.visible) continue;
+      m.scale.y = f;
+      // a partial bar keeps its base against the stack: toward the neck in the top bulb, toward the cap in the bottom
+      const base = top ? this.barY[k] - this.barT / 2 : this.barY[k] + this.barT / 2;
+      m.position.y = sgn * (top ? base + (this.barT * f) / 2 : base - (this.barT * f) / 2);
+    }
   }
 
   /** Test hook: run the top out so it turns over now. */
-  flipNow(): void { if (this.state === 'run') { this.botN += this.topN; this.topN = 0; } }
+  flipNow(): void { if (this.state === 'run') { this.botQ += this.topQ; this.topQ = 0; } }
 
   protected animate(dt: number, t: number, targets: THREE.Vector3[]): void {
     const near = targets.length > 0, S = this.S;
@@ -320,18 +300,17 @@ export class ThrottlerHourglass extends Tower3D {
     this.iris.setHole(this.hole);
     const open = Math.max(0, this.hole / 0.04);
 
-    // packets drop through the neck one at a time; throttled they come slower and evenly spaced; grinding
-    // they slow to a sparse drip. When the top runs out, the hourglass turns over.
-    const flowing = this.state === 'run' || this.state === 'engage';
+    // the window runs down: the top bar thins in steps, each step a pulse through the neck that builds the bottom
+    // stack; throttled the steps come slower; grinding, slower still. When the top is empty, it turns over.
     const inFlight = this.drops.some((d) => d.u >= 0);
     if (this.state === 'run') {
       this.dropT -= dt;
-      if (this.topN > 0 && this.dropT <= 0) {
-        this.dropT = (0.2 / Math.max(0.05, open * open)) * (1 + 1.6 * g);
+      if (this.topQ > 0 && this.dropT <= 0) {
+        this.dropT = (0.35 / Math.max(0.05, open * open)) * (1 + 1.6 * g);
         const d = this.drops.find((q) => q.u < 0);
-        if (d) { this.topN--; d.u = 0; d.y = S.neck - 0.03; d.v = 0.05; d.m.visible = true; d.m.position.set(0, d.y, 0); }
+        if (d) { this.topQ--; d.u = 0; d.y = S.neck - 0.03; d.v = 0.05; d.m.visible = true; d.m.position.set(0, d.y, 0); }
       }
-      if (this.topN === 0 && !inFlight) { this.state = this.clamps.length ? 'release' : 'flip'; this.st = 0; }
+      if (this.topQ === 0 && !inFlight) { this.state = this.clamps.length ? 'release' : 'flip'; this.st = 0; }
     } else {
       this.st += dt;
       if (this.state === 'release' && this.st > 0.6) { this.state = 'flip'; this.st = 0; }
@@ -340,25 +319,21 @@ export class ThrottlerHourglass extends Tower3D {
         this.hg.rotation.x = this.rot + Math.PI * ease(u);
         if (u >= 1) {
           this.rot += Math.PI; this.hg.rotation.x = this.rot;
-          [this.topN, this.botN] = [this.botN, this.topN];
-          const aUp = Math.round(this.rot / Math.PI) % 2 === 0; // bulb A is the +y half; refill orders for the bulbs' new roles
-          this.place(this.pkA, aUp ? this.orderTop : this.orderBot, 1);
-          this.place(this.pkB, aUp ? this.orderBot : this.orderTop, -1);
+          [this.topQ, this.botQ] = [this.botQ, this.topQ];
           this.state = this.clamps.length ? 'engage' : 'run'; this.st = 0;
         }
       } else if (this.state === 'engage' && this.st > 0.5) { this.state = 'run'; this.st = 0; }
     }
     const aUp = Math.round(this.rot / Math.PI) % 2 === 0;
-    (aUp ? this.pkA : this.pkB).count = this.topN;
-    (aUp ? this.pkB : this.pkA).count = this.botN;
-    const landY = S.neck - S.H + this.heapTop();
+    this.showBars(aUp ? this.barsA : this.barsB, aUp ? 1 : -1, this.topQ, true);
+    this.showBars(aUp ? this.barsB : this.barsA, aUp ? -1 : 1, this.botQ, false);
+    const K = this.barY.length, nb = Math.floor(this.botQ / 4), landY = S.neck - (this.barY[Math.max(0, K - 1 - Math.min(nb, K - 1))] + this.barT * 0.5);
     for (const d of this.drops) {
       if (d.u < 0) continue;
       d.v += 1.6 * dt; d.y -= d.v * dt; d.u += dt;
-      d.m.position.y = d.y; d.m.rotation.y += dt * 2;
-      if (d.y <= landY) { d.u = -1; d.m.visible = false; this.botN = Math.min(this.slots.length, this.botN + 1); }
+      d.m.position.y = d.y;
+      if (d.y <= landY) { d.u = -1; d.m.visible = false; this.botQ++; }
     }
-    void flowing;
 
     // Deadlock's clamps: they grip the collar, squeeze harder as it grinds, and let go for the flip
     const want = this.state === 'release' || this.state === 'flip' ? 0 : 1;
@@ -368,31 +343,6 @@ export class ThrottlerHourglass extends Tower3D {
       c.jaw.children.forEach((m) => (m.position.z = rr));
       const end = new THREE.Vector3(0, S.neck, 0).addScaledVector(c.d, -(rr + 0.019));
       c.ram.set(c.anchor, end);
-    }
-
-    // intake: light drawn in from the field climbs the posts and pours into the top
-    this.inT -= dt;
-    if (this.intake.length && this.inT <= 0) {
-      this.inT = near ? 0.45 : 1.2;
-      for (let p = 0; p < 4; p++) { const q = this.intake.find((c, i) => Math.floor(i / 3) === p && c.u < 0); if (q) { q.u = 0; q.m.visible = true; } }
-    }
-    for (const c of this.intake) {
-      if (c.u < 0) continue;
-      c.u += dt * 0.75;
-      if (c.u >= 1) { c.u = -1; c.m.visible = false; continue; }
-      this.along(c.path, c.u, c.m.position);
-    }
-    // outflow: what has passed the neck drains out through the plinth, back toward the route
-    this.outT -= dt;
-    if (this.outflow.length && this.outT <= 0 && flowing) {
-      this.outT = 0.5 + 1.6 * (1 - open);
-      for (const dir of [-1, 1]) { const q = this.outflow.find((c) => c.dir === dir && c.u < 0); if (q) { q.u = 0; q.m.visible = true; } }
-    }
-    for (const c of this.outflow) {
-      if (c.u < 0) continue;
-      c.u += dt * 0.8;
-      if (c.u >= 1) { c.u = -1; c.m.visible = false; continue; }
-      c.m.position.set(0, 0.078, c.dir * (0.06 + 0.36 * c.u));
     }
 
     // the field drifts inward; the curtains pour while throttling; the collar's light builds as it grinds
@@ -410,13 +360,5 @@ export class ThrottlerHourglass extends Tower3D {
     this.collarMat.emissiveIntensity += 0.25 * b + 1.4 * g;
   }
 
-  private along(path: THREE.Vector3[], u: number, out: THREE.Vector3): void {
-    let L = 0; for (let i = 1; i < path.length; i++) L += path[i].distanceTo(path[i - 1]);
-    let d = u * L;
-    for (let i = 1; i < path.length; i++) {
-      const l = path[i].distanceTo(path[i - 1]);
-      if (d <= l || i === path.length - 1) { out.lerpVectors(path[i - 1], path[i], Math.min(1, d / l)); return; }
-      d -= l;
-    }
-  }
+
 }
