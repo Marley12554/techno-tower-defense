@@ -32,11 +32,11 @@ const ease = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 /** Per tier: bulb half-height, bulb radius, cap radius, neck height, collar radius, trunnion stand x, post top. */
 const SPEC = {
   1: { H: 0.15, R: 0.085, capR: 0.075, neck: 0.31, colR: 0.066, standX: 0.15, post: 0 },
-  2: { H: 0.19, R: 0.1, capR: 0.09, neck: 0.4, colR: 0.076, standX: 0.18, post: 0.69 },
-  3: { H: 0.23, R: 0.11, capR: 0.1, neck: 0.43, colR: 0.083, standX: 0.2, post: 0.76 },
-  4: { H: 0.26, R: 0.12, capR: 0.11, neck: 0.46, colR: 0.09, standX: 0.21, post: 0.82 },
+  2: { H: 0.19, R: 0.1, capR: 0.09, neck: 0.435, colR: 0.076, standX: 0.18, post: 0 },
+  3: { H: 0.23, R: 0.11, capR: 0.1, neck: 0.475, colR: 0.083, standX: 0.2, post: 0.865 },
+  4: { H: 0.26, R: 0.12, capR: 0.11, neck: 0.506, colR: 0.09, standX: 0.21, post: 0.927 },
 } as const;
-const NECK_R = 0.026, CAP_T = 0.035, PY = 0.25; // neck opening, end cap thickness, corner post offset
+const NECK_R = 0.026, CAP_T = 0.035, PY = 0.25, FRAME_T = 0.022, FRAME_OUT = 0.047; // neck opening, end cap thickness, corner post offset
 /** Display cell size; a stream packet's interval and fall speed (rows/s); an idle window's length (s); gravity on the sand after a flip (rows/s²). */
 const CELL = 0.0065, PK_DT = 0.16, PK_SPEED = 25, WINDOW = 13, FALL_G = 260;
 
@@ -218,17 +218,39 @@ export class ThrottlerHourglass extends Tower3D {
       // the end cap: a heavy bolted disc with an inlet ring 
       const cy = sgn * S.H;
       at(cyl(S.capR, CAP_T, GEN.armor, 40), 0, sgn > 0 ? cy : cy - CAP_T, 0, hg);
-      joint(at(ring(S.capR + 0.001, 0.005, GEN.trim, 48), 0, sgn > 0 ? cy + CAP_T : cy - CAP_T, 0, hg));
-      joint(at(ring(S.capR * 0.45, 0.004, this.litMat, 32), 0, sgn > 0 ? cy + CAP_T + 0.001 : cy - CAP_T - 0.001, 0, hg));
+      // Mk II on, the hourglass gets its frame: a heavy octagonal plate over each cap, and the cap's lit inlet
+      // ring and bolts move out onto it
+      const face = sgn > 0 ? cy + CAP_T + (T >= 2 ? FRAME_T : 0) : cy - CAP_T - (T >= 2 ? FRAME_T : 0);
+      const boltR = T >= 2 ? S.R + 0.012 : S.capR * 0.78;
+      if (T >= 2) {
+        const plate = at(new THREE.Mesh(new THREE.CylinderGeometry(S.R + FRAME_OUT, S.R + FRAME_OUT, FRAME_T, 8).rotateY(Math.PI / 8), GEN.gunmetal), 0, sgn * (S.H + CAP_T + FRAME_T / 2), 0, hg);
+        joint(plate);
+        joint(at(new THREE.Mesh(new THREE.CylinderGeometry(S.R + FRAME_OUT + 0.003, S.R + FRAME_OUT + 0.003, 0.006, 8).rotateY(Math.PI / 8), GEN.trim), 0, sgn * (S.H + CAP_T + FRAME_T * 0.5), 0, hg));
+      }
+      joint(at(ring((T >= 2 ? S.R + FRAME_OUT : S.capR) * 0.97, 0.005, GEN.trim, T >= 2 ? 8 : 48), 0, face, 0, hg)).rotation.y = T >= 2 ? Math.PI / 4 : 0;
+      joint(at(ring(S.capR * 0.45, 0.004, this.litMat, 32), 0, face + sgn * 0.001, 0, hg));
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
-        joint(at(cyl(0.007, 0.006, GEN.trim, 8), Math.sin(a) * S.capR * 0.78, sgn > 0 ? cy + CAP_T : cy - CAP_T - 0.006, Math.cos(a) * S.capR * 0.78, hg));
+        joint(at(cyl(0.007, 0.006, GEN.trim, 8), Math.sin(a) * boltR, sgn > 0 ? face : face - 0.006, Math.cos(a) * boltR, hg));
       }
       joint(at(cyl(S.capR * 0.98, 0.01, GEN.gunmetal, 40), 0, sgn > 0 ? cy - 0.01 : cy, 0, hg)); // where the bulb seats in the cap
     }
 
-    /* -------------------------------------- Mk II on: corner posts and the crown */
+    /* ----------------------------- Mk II on: the hourglass's own frame (pillars) */
+    // four armored pillars join the plates, in pairs either side of each axle (clear of the front display and of
+    // the trunnions); they turn over with the glass
     if (T >= 2) {
+      const pr = S.R + 0.029, top = S.H + CAP_T;
+      for (const deg of [67.5, 112.5, 247.5, 292.5]) {
+        const a = deg * D, x = Math.sin(a) * pr, z = Math.cos(a) * pr;
+        const col = at(new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, top * 2, 8).rotateY(Math.PI / 8), GEN.armor), x, 0, z, hg);
+        joint(col);
+        for (const y of [-top + 0.012, -S.H * 0.45, 0, S.H * 0.45, top - 0.012]) joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.0195, 0.0195, 0.009, 8).rotateY(Math.PI / 8), GEN.trim), x, y, z, hg));
+      }
+    }
+
+    /* -------------------------------------- Mk III on: corner posts and the crown */
+    if (T >= 3) {
       const top = S.post;
       for (let k = 0; k < 4; k++) {
         const a = 45 * D + k * 90 * D, px = Math.sin(a) * PY * Math.SQRT2, pz = Math.cos(a) * PY * Math.SQRT2;
@@ -263,7 +285,7 @@ export class ThrottlerHourglass extends Tower3D {
           const jaw = at(new THREE.Group(), 0, S.neck, 0, r); jaw.rotation.y = a;
           joint(at(box(0.07, 0.062, 0.036, GEN.trim, 0.006), 0, -0.031, 0, jaw));
           joint(at(box(0.058, 0.008, 0.004, this.collarMat, 0.001), 0, 0.012, 0.0185, jaw));
-          this.clamps.push({ ram: new Ram(r, 0.1, 0.023), anchor, jaw, d });
+          this.clamps.push({ ram: new Ram(r, 0.05, 0.023), anchor, jaw, d });
         }
       }
       // the hub where the crown arms meet over the hourglass
@@ -403,7 +425,7 @@ export class ThrottlerHourglass extends Tower3D {
     const want = this.state === 'release' || this.state === 'flip' ? 0 : 1;
     this.clampU += (want - this.clampU) * Math.min(1, dt * 4);
     for (const c of this.clamps) {
-      const rr = S.colR + 0.019 + (1 - this.clampU) * 0.13 - 0.006 * g * this.clampU;
+      const rr = S.colR + 0.019 + (1 - this.clampU) * 0.163 - 0.006 * g * this.clampU; // retracted clear of the frame's sweep
       c.jaw.children.forEach((m) => (m.position.z = rr));
       const end = new THREE.Vector3(0, S.neck, 0).addScaledVector(c.d, -(rr + 0.019));
       c.ram.set(c.anchor, end);
