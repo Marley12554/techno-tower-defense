@@ -38,10 +38,10 @@ const ease = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 const SPEC = {
   1: { H: 0.15, R: 0.085, capR: 0.075, neck: 0.31, colR: 0.066, standX: 0.15, post: 0 },
   2: { H: 0.16, R: 0.088, capR: 0.078, neck: 0.395, colR: 0.07, standX: 0.165, post: 0 },
-  3: { H: 0.23, R: 0.11, capR: 0.1, neck: 0.475, colR: 0.083, standX: 0.2, post: 0.865 },
-  4: { H: 0.26, R: 0.12, capR: 0.11, neck: 0.506, colR: 0.09, standX: 0.21, post: 0.927 },
+  3: { H: 0.16, R: 0.088, capR: 0.078, neck: 0.395, colR: 0.07, standX: 0.165, post: 0 },
+  4: { H: 0.16, R: 0.088, capR: 0.078, neck: 0.395, colR: 0.07, standX: 0.165, post: 0 },
 } as const;
-const NECK_R = 0.026, CAP_T = 0.035, PY = 0.25, FRAME_T = 0.017, FRAME_OUT = 0.04; // neck opening, end cap thickness, corner post offset
+const NECK_R = 0.026, CAP_T = 0.035, FRAME_T = 0.017, FRAME_OUT = 0.04; // neck opening, end cap thickness, frame plate thickness and overhang
 /** Display cell size; a stream packet's interval and fall speed (rows/s); an idle window's length (s); gravity on the sand after a flip (rows/s²). */
 const CELL = 0.0065, PK_DT = 0.16, PK_SPEED = 25, WINDOW = 13, FALL_G = 260;
 
@@ -79,8 +79,9 @@ export class ThrottlerHourglass extends Tower3D {
   private grind = 0;
   private meter = 0;
   private breath = Math.random() * 6;
-  private clamps: { ram: Ram; anchor: THREE.Vector3; jaw: THREE.Group; d: THREE.Vector3 }[] = [];
-  private clampU = 1;
+  /** Deadlock's press: two rams on the arch's beam drive a crosshead down onto the hourglass's top plate. */
+  private press: { rams: { ram: Ram; anchor: THREE.Vector3 }[]; head: THREE.Group; down: number; up: number; crossT: number } | null = null;
+  private pressU = 0;
   private lenses: THREE.Object3D[] = [];
   private falls: { u: Record<string, { value: unknown }>; lens: THREE.Object3D }[] = [];
   private field: THREE.Mesh;
@@ -88,11 +89,10 @@ export class ThrottlerHourglass extends Tower3D {
   private drift = 0;
   private litMat: THREE.MeshStandardMaterial;
   private collarMat: THREE.MeshStandardMaterial;
-  private readonly S: (typeof SPEC)[1 | 2 | 3 | 4];
 
   constructor(readonly tier: 1 | 2 | 3 | 4) {
     super();
-    const T = tier, S = (this.S = SPEC[T]), r = this.root;
+    const T = tier, S = SPEC[T], r = this.root;
     this.amplifies = T >= 3;
     const inlay = this.addGlow(COL, 0.4, 1.3);
     this.litMat = this.addGlow(COL, 0.45, 1.8);
@@ -254,52 +254,54 @@ export class ThrottlerHourglass extends Tower3D {
       }
     }
 
-    /* -------------------------------------- Mk III on: corner posts and the crown */
+    /* ------------------------- Mk III on: the arch, its beam and the emitter crown */
+    // the bearing stands rise into an arch over the glass (clear of its flip); the display's energy is picked up
+    // at the bearings and climbs lit conduits up the legs and along the beam to an octagonal emitter crown, whose
+    // four fan lenses cast the amplifier curtain (+25% in the field). Deadlock raises the beam to make room for
+    // its press.
     if (T >= 3) {
-      const top = S.post;
-      for (let k = 0; k < 4; k++) {
-        const a = 45 * D + k * 90 * D, px = Math.sin(a) * PY * Math.SQRT2, pz = Math.cos(a) * PY * Math.SQRT2;
-        const g = at(new THREE.Group(), px, 0.075, pz, r); g.rotation.y = a; // local +Z outward
-        joint(at(oct(0.085, 0.025, GEN.gunmetal), 0, 0, 0, g));
-        at(box(0.055, top - 0.075, 0.055, GEN.armor, 0.008), 0, 0.02, 0, g);
-        joint(at(box(0.007, top - 0.2, 0.004, this.litMat, 0.001), 0, 0.06, -0.0285, g)); // status strip (inner face)
-        joint(at(box(0.062, 0.012, 0.062, GEN.trim, 0.003), 0, top - 0.075 - 0.004, 0, g));
-        // crown arm from the post top to the hub over the hourglass
-        const a0 = new THREE.Vector3(px, top - 0.012, pz), a1 = new THREE.Vector3(Math.sin(a) * 0.05, top - 0.012, Math.cos(a) * 0.05);
-        r.add(joint(strut(a0, a1, 0.014, GEN.armor)));
-        r.add(joint(strut(a0.clone().setY(top + 0.004), a1.clone().setY(top + 0.004), 0.003, this.litMat)));
-        if (T >= 3) { // the post rises above the crown into a mast; its lens head faces out and down (the amplifier curtain)
-          const mast = T === 4 ? 0.12 : 0.1;
-          joint(at(box(0.04, mast, 0.04, GEN.gunmetal, 0.006), 0, top - 0.075, 0, g));
-          joint(at(box(0.006, mast - 0.03, 0.004, this.litMat, 0.001), 0, top - 0.06, 0.0205, g));
-          const head = at(new THREE.Group(), 0, top - 0.075 + mast, 0, g);
-          joint(at(box(0.064, 0.04, 0.064, GEN.armor, 0.007), 0, 0, 0.018, head));
-          const em = at(new THREE.Group(), 0, 0.016, 0.052, head); em.rotation.x = 0.55;
-          joint(at(box(0.046, 0.016, 0.012, GEN.trim, 0.003), 0, -0.008, 0, em));
-          joint(at(box(0.036, 0.005, 0.003, this.collarMat, 0.001), 0, -0.0025, 0.0065, em));
-          this.lenses.push(at(new THREE.Object3D(), 0, 0, 0.012, em));
-        }
-        if (T === 4) { // Deadlock's clamp: a hydraulic ram from the post to a jaw on the collar
-          const d = new THREE.Vector3(-Math.sin(a), 0, -Math.cos(a));
-          const anchor = new THREE.Vector3(px, S.neck, pz).addScaledVector(d, 0.03);
-          joint(at(box(0.08, 0.08, 0.05, GEN.gunmetal, 0.006), 0, S.neck - 0.075 - 0.04, -0.045, g)); // the clamp's ram mount
-          joint(at(box(0.07, 0.006, 0.004, this.collarMat, 0.001), 0, S.neck - 0.075 + 0.03, -0.0705, g));
-          // armored sleeve round the lower post: it takes the clamp's load
-          joint(at(box(0.075, 0.2, 0.075, GEN.armor, 0.008), 0, 0.02, 0, g));
-          joint(at(box(0.078, 0.008, 0.078, GEN.trim, 0.002), 0, 0.216, 0, g));
-          const jaw = at(new THREE.Group(), 0, S.neck, 0, r); jaw.rotation.y = a;
-          joint(at(box(0.07, 0.062, 0.036, GEN.trim, 0.006), 0, -0.031, 0, jaw));
-          joint(at(box(0.058, 0.008, 0.004, this.collarMat, 0.001), 0, 0.012, 0.0185, jaw));
-          this.clamps.push({ ram: new Ram(r, 0.05, 0.023), anchor, jaw, d });
-        }
+      const sweepTop = S.neck + Math.hypot(S.H + CAP_T + FRAME_T, S.R + FRAME_OUT);
+      const CROSS_T = T === 4 ? 0.048 : 0.035, PAD_T = 0.016, RAM_MIN = 0.075;
+      const crossUp = sweepTop + PAD_T + 0.01;
+      const beamBot = T === 4 ? crossUp + CROSS_T + RAM_MIN : sweepTop + 0.025, BEAM_H = T === 4 ? 0.085 : 0.06, beamTop = beamBot + BEAM_H;
+      const legX = S.standX, legBot = S.neck + 0.036, LW = T === 4 ? 0.072 : 0.06, LD = T === 4 ? 0.095 : 0.08;
+      for (const sx of [-1, 1]) {
+        at(box(LW, beamBot - legBot + 0.01, LD, GEN.armor, 0.008), sx * legX, legBot, 0, r);
+        joint(at(box(0.006, beamBot - legBot - 0.02, 0.004, this.litMat, 0.001), sx * legX, legBot + 0.01, LD / 2 + 0.002, r)); // conduit
+        // gussets from each leg into the beam
+        r.add(joint(strut(new THREE.Vector3(sx * (legX - LW / 2), beamBot - 0.08, 0), new THREE.Vector3(sx * (legX - LW / 2 - 0.07), beamBot, 0), 0.011, GEN.gunmetal)));
+        if (T === 4) // guide rails on the legs' inner faces for the crosshead's shoes
+          for (const z of [-0.025, 0.025]) joint(at(box(0.006, beamBot - crossUp + 0.02, 0.008, GEN.trim, 0.001), sx * (legX - LW / 2 - 0.003), crossUp - 0.04, z, r));
       }
-      // the hub where the crown arms meet over the hourglass
-      at(prism(8, 0.058, 0.03, GEN.armor), 0, top - 0.028, 0, r);
-      joint(at(ring8(0.059, 0.004, GEN.trim), 0, top + 0.002, 0, r));
-      joint(at(ring8(0.042, 0.004, T === 4 ? this.collarMat : this.litMat), 0, top + 0.003, 0, r));
-      if (T === 4) for (let k = 0; k < 4; k++) { // lit bands round the post tops
+      const beamW = 2 * legX + LW + 0.02;
+      at(box(beamW, BEAM_H, T === 4 ? 0.11 : 0.09, GEN.armor, 0.01), 0, beamBot, 0, r);
+      joint(at(box(beamW + 0.004, 0.008, T === 4 ? 0.114 : 0.094, GEN.trim, 0.002), 0, beamBot + BEAM_H - 0.014, 0, r));
+      joint(at(box(2 * legX, 0.005, 0.004, this.litMat, 0.001), 0, beamBot + 0.022, T === 4 ? 0.057 : 0.047, r)); // conduit along the beam
+      // the emitter crown and its four fan lenses (out and down, on the diagonals)
+      at(prism(8, 0.07, 0.045, GEN.gunmetal), 0, beamTop, 0, r);
+      joint(at(ring8(0.071, 0.004, GEN.trim), 0, beamTop + 0.045, 0, r));
+      joint(at(ring8(0.045, 0.004, T === 4 ? this.collarMat : this.litMat), 0, beamTop + 0.046, 0, r));
+      for (let k = 0; k < 4; k++) {
         const a = 45 * D + k * 90 * D;
-        joint(at(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.006, 0.06), this.collarMat), Math.sin(a) * PY * Math.SQRT2, top - 0.05, Math.cos(a) * PY * Math.SQRT2, r)).rotation.y = a;
+        const head = at(new THREE.Group(), Math.sin(a) * 0.066, beamTop + 0.022, Math.cos(a) * 0.066, r); head.rotation.y = a;
+        joint(at(box(0.05, 0.03, 0.03, GEN.armor, 0.006), 0, -0.015, 0.006, head));
+        const em = at(new THREE.Group(), 0, 0, 0.024, head); em.rotation.x = 0.55;
+        joint(at(box(0.042, 0.014, 0.01, GEN.trim, 0.003), 0, -0.007, 0, em));
+        joint(at(box(0.032, 0.004, 0.003, this.collarMat, 0.001), 0, -0.002, 0.0055, em));
+        this.lenses.push(at(new THREE.Object3D(), 0, 0, 0.01, em));
+      }
+      if (T === 4) { // Deadlock's press: rams on the beam, a crosshead on guide shoes, an octagonal pressure pad
+        const head = at(new THREE.Group(), 0, crossUp, 0, r);
+        const cw = 2 * (legX - LW / 2) - 0.014;
+        joint(at(box(cw, CROSS_T, 0.085, GEN.gunmetal, 0.006), 0, 0, 0, head));
+        joint(at(box(cw * 0.6, 0.006, 0.004, this.collarMat, 0.001), 0, CROSS_T * 0.5, 0.0435, head));
+        for (const sx of [-1, 1]) joint(at(box(0.012, CROSS_T + 0.01, 0.078, GEN.trim, 0.003), sx * (cw / 2 + 0.001), -0.005, 0, head)); // shoes
+        joint(at(prism(8, 0.075, PAD_T, GEN.armor), 0, -PAD_T, 0, head));
+        joint(at(ring8(0.076, 0.003, this.collarMat), 0, -PAD_T * 0.5, 0, head));
+        const rams = [-1, 1].map((sx) => ({ ram: new Ram(r, 0.065, 0.03), anchor: new THREE.Vector3(sx * 0.072, beamBot, 0) }));
+        for (const sx of [-1, 1]) joint(at(box(0.07, 0.014, 0.07, GEN.trim, 0.003), sx * 0.072, beamBot - 0.014, 0, r)); // ram mounts
+        const plateTop = S.neck + S.H + CAP_T + FRAME_T;
+        this.press = { rams, head, down: plateTop + PAD_T + 0.007, up: crossUp, crossT: CROSS_T };
       }
     }
 
@@ -346,7 +348,7 @@ export class ThrottlerHourglass extends Tower3D {
   flipNow(): void { if (this.state === 'run' && !this.fall) { this.bot = this.total; this.top = 0; this.packets.length = 0; } }
 
   protected animate(dt: number, t: number, targets: THREE.Vector3[]): void {
-    const near = targets.length > 0, S = this.S;
+    const near = targets.length > 0;
     this.locks.length = 0;
     this.breath += dt * Math.PI * 2 * 0.14;
     const b = 0.5 + 0.5 * Math.sin(this.breath);
@@ -376,7 +378,7 @@ export class ThrottlerHourglass extends Tower3D {
       }
     }
     if (this.state === 'run') {
-      if (this.top <= 1e-6 && !this.packets.length) { this.state = this.clamps.length ? 'release' : 'flip'; this.st = 0; }
+      if (this.top <= 1e-6 && !this.packets.length) { this.state = this.press ? 'release' : 'flip'; this.st = 0; }
     } else {
       this.st += dt;
       if (this.state === 'release' && this.st > 0.6) { this.state = 'flip'; this.st = 0; }
@@ -389,7 +391,7 @@ export class ThrottlerHourglass extends Tower3D {
         this.hg.rotation.x = this.rot + Math.PI * ease(flipU);
         if (flipU >= 1) {
           this.rot += Math.PI; this.hg.rotation.x = this.rot;
-          this.state = this.clamps.length ? 'engage' : 'run'; this.st = 0;
+          this.state = this.press ? 'engage' : 'run'; this.st = 0;
         }
       } else if (this.state === 'engage' && this.st > 0.5) { this.state = 'run'; this.st = 0; }
     }
@@ -426,14 +428,15 @@ export class ThrottlerHourglass extends Tower3D {
     const front = Math.cos(this.hg.rotation.x) >= 0 ? 0 : Math.PI;
     for (const u of [up, dn]) { u.uFront.value = front; u.uT.value = this.scanT; u.uGlow.value = 1 + 0.25 * this.alert; }
 
-    // Deadlock's clamps: they grip the collar, squeeze harder as it grinds, and let go for the flip
-    const want = this.state === 'release' || this.state === 'flip' ? 0 : 1;
-    this.clampU += (want - this.clampU) * Math.min(1, dt * 4);
-    for (const c of this.clamps) {
-      const rr = S.colR + 0.019 + (1 - this.clampU) * 0.163 - 0.006 * g * this.clampU; // retracted clear of the frame's sweep
-      c.jaw.children.forEach((m) => (m.position.z = rr));
-      const end = new THREE.Vector3(0, S.neck, 0).addScaledVector(c.d, -(rr + 0.019));
-      c.ram.set(c.anchor, end);
+    // Deadlock's press: with hostiles in the field it comes down onto the top plate and locks the glass; the
+    // longer they stay the harder it bears down (Grind: the light builds, the packets space further); it lifts
+    // clear for every flip and comes back down after
+    if (this.press) {
+      const pr = this.press;
+      const want = (this.state === 'run' || this.state === 'engage') && (near || g > 0.02) ? 1 : 0;
+      this.pressU += (want - this.pressU) * Math.min(1, dt * 3);
+      pr.head.position.y = pr.up + (pr.down - 0.003 * g - pr.up) * ease(this.pressU);
+      for (const rm of pr.rams) rm.ram.set(rm.anchor, new THREE.Vector3(rm.anchor.x, pr.head.position.y + pr.crossT, 0));
     }
 
     // the field drifts inward; the curtains pour while throttling; the collar's light builds as it grinds
