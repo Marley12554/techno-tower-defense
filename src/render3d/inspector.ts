@@ -9,7 +9,7 @@
  * cooling         -                   vents in the lower stage       vents lit            (fire rate)
  * conduits        lit footing trim    + up the lower stage           + up both stages     (power)
  * radar pods      -                   1 on a post with a strut       3                    (targets)
- * plinth          hex footing         + low octagon (carries pod)    + wide lit foot
+ * plinth          hex footing         + wider hex deck (carries pod) + wide lit hex foot
  * collar / halo   -                   collar ring on the head        collar projects halo
  * antenna         -                   short mast                     mast telescopes up
  *
@@ -32,7 +32,7 @@
  * the stream in as a steady glow that builds, never a per-read flash.
  */
 import * as THREE from 'three';
-import { GEN, ROLE, at, box, cyl, hexFlat, hexX, joint, prism, ring, strut } from './kit';
+import { GEN, ROLE, at, box, cyl, hexFlat, hexX, joint, ring, strut } from './kit';
 import { Spring, Tower3D, wrap } from './core';
 import { HoloEye } from './eye';
 
@@ -93,24 +93,25 @@ export class Inspector extends Tower3D {
     this.range = [2.4, 2.8, 3.2][T - 1];
 
     /* ------------------------------------------------------------- plinth */
-    // Mk I: a two-layer hex plinth. Mk II: an octagonal deck under it, which the radar post stands on.
-    // Mk III: a wide foot with rim lights, which the three posts' bracing anchors into.
+    // Mk I: a two-layer hex plinth. Mk II: a wider hex deck under it, which the radar post stands on.
+    // Mk III: a wide hex foot with rim lights, which the three posts' bracing anchors into. (The Inspector is
+    // hexagonal all the way down; the octagon belongs to the Throttler.)
     let y = 0;
     if (T === 3) {
-      at(prism(8, 0.5, FOOT_H, GEN.gunmetalDark), 0, 0, 0, r);
-      this.rim(8, 0.5, FOOT_H, GEN.gunmetal);
-      for (let i = 0; i < 8; i++) {
-        const a = (i + 0.5) * 45 * D;
-        const s = joint(at(box(0.06, 0.006, 0.012, studMat, 0.002), Math.sin(a) * 0.455, FOOT_H - 0.002, Math.cos(a) * 0.455, r));
+      at(hexX(0.5, FOOT_H, GEN.gunmetalDark), 0, 0, 0, r);
+      this.rim(6, 0.5, FOOT_H, GEN.gunmetal);
+      for (let i = 0; i < 6; i++) {
+        const a = (i * 60 + 30) * D;
+        const s = joint(at(box(0.08, 0.006, 0.012, studMat, 0.002), Math.sin(a) * (hexFlat(0.5) - 0.035), FOOT_H - 0.002, Math.cos(a) * (hexFlat(0.5) - 0.035), r));
         s.rotation.y = a;
       }
       y = FOOT_H;
     }
     const plinthTop = T >= 2 ? y + OCT_H : 0;
     if (T >= 2) {
-      at(prism(8, 0.44, OCT_H, GEN.gunmetalDark), 0, y, 0, r);
-      joint(at(prism(8, 0.443, 0.006, GEN.trim), 0, y + OCT_H - 0.01, 0, r));
-      this.rim(8, 0.44, y + OCT_H, GEN.trim);
+      at(hexX(0.44, OCT_H, GEN.gunmetalDark), 0, y, 0, r);
+      joint(at(hexX(0.443, 0.006, GEN.trim), 0, y + OCT_H - 0.01, 0, r));
+      this.rim(6, 0.44, y + OCT_H, GEN.trim);
       y += OCT_H;
     }
     at(hexX(HEX1_R, HEX1_H, GEN.gunmetalDark), 0, y, 0, r);

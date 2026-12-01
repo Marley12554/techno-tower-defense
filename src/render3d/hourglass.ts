@@ -21,13 +21,18 @@
  *   IV  Deadlock: taller still; the four clamps on armored post sleeves; lit crown bands
  */
 import * as THREE from 'three';
-import { GEN, ROLE, at, box, cyl, joint, ring, strut } from './kit';
+import { GEN, ROLE, at, box, cyl, joint, prism, ring, strut } from './kit';
 import { Tower3D } from './core';
-import { Ram, chamfered } from './blockouts';
+import { Ram } from './blockouts';
 import { FALL_FS, FALL_VS, FIELD_FS, FIELD_VS } from './throttler';
 
 const D = Math.PI / 180;
 const COL = ROLE.sup;
+/** The Throttler's shape is the octagon (a stop sign; the glass has eight facets): an octagonal slab of apothem
+ *  w/2, flats square to the camera and aligned with the glass's facets. Origin at bottom center. */
+const oct = (w: number, h: number, mat: THREE.Material) => prism(8, w / 2 / Math.cos(Math.PI / 8), h, mat);
+/** A flat octagonal ring (circumradius r) whose corners line up with the glass's facet edges. */
+const ring8 = (r: number, tube: number, mat: THREE.Material) => { const m = ring(r, tube, mat, 8); m.rotation.y = Math.PI / 8; return m; };
 const ease = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 /** Per tier: bulb half-height, bulb radius, cap radius, neck height, collar radius, trunnion stand x, post top. */
 const SPEC = {
@@ -98,16 +103,16 @@ export class ThrottlerHourglass extends Tower3D {
     /* -------------------------------------------------------------- plinth */
     let y0: number;
     if (T === 1) {
-      at(chamfered(0.62, 0.045, 0.1, GEN.gunmetal), 0, 0, 0, r);
-      joint(at(chamfered(0.624, 0.004, 0.1, inlay), 0, 0.02, 0, r));
-      at(chamfered(0.44, 0.04, 0.07, GEN.armor), 0, 0.045, 0, r);
+      at(oct(0.62, 0.045, GEN.gunmetal), 0, 0, 0, r);
+      joint(at(oct(0.624, 0.004, inlay), 0, 0.02, 0, r));
+      at(oct(0.44, 0.04, GEN.armor), 0, 0.045, 0, r);
       y0 = 0.085;
     } else {
-      at(chamfered(0.86, 0.03, 0.14, GEN.gunmetalDark), 0, 0, 0, r);
-      joint(at(chamfered(0.864, 0.004, 0.14, inlay), 0, 0.012, 0, r));
-      at(chamfered(0.62, 0.045, 0.1, GEN.gunmetal), 0, 0.03, 0, r);
-      joint(at(chamfered(0.624, 0.004, 0.1, inlay), 0, 0.05, 0, r));
-      at(chamfered(0.44, 0.04, 0.07, GEN.armor), 0, 0.075, 0, r);
+      at(oct(0.86, 0.03, GEN.gunmetalDark), 0, 0, 0, r);
+      joint(at(oct(0.864, 0.004, inlay), 0, 0.012, 0, r));
+      at(oct(0.68, 0.045, GEN.gunmetal), 0, 0.03, 0, r);
+      joint(at(oct(0.684, 0.004, inlay), 0, 0.05, 0, r));
+      at(oct(0.44, 0.04, GEN.armor), 0, 0.075, 0, r);
       y0 = 0.115;
     }
 
@@ -115,7 +120,7 @@ export class ThrottlerHourglass extends Tower3D {
     // two stands on the X axis carry the hourglass on its trunnions; it turns over between them
     for (const sx of [-1, 1]) {
       const x = sx * S.standX, h = S.neck - y0 + 0.035;
-      joint(at(chamfered(0.09, 0.025, 0.02, GEN.gunmetal), x, y0, 0, r));
+      joint(at(oct(0.09, 0.025, GEN.gunmetal), x, y0, 0, r));
       at(box(0.05, h, 0.075, GEN.armor, 0.008), x, y0 + 0.02, 0, r);
       joint(at(box(0.004, h - 0.06, 0.004, this.litMat, 0.001), x, y0 + 0.04, 0.038, r));
       // the bearing: a pillow block on the stand with a bolted cap, the axle running through it
@@ -134,13 +139,13 @@ export class ThrottlerHourglass extends Tower3D {
     at(this.hg, 0, S.neck, 0, r);
     const hg = this.hg;
     // the neck collar: a heavy armored band the glass is seated in, with a sleeve where each bulb meets it
-    at(cyl(S.colR, 0.05, GEN.armor, 40), 0, -0.025, 0, hg);
-    joint(at(ring(S.colR + 0.001, 0.005, GEN.trim, 48), 0, 0.025, 0, hg));
-    joint(at(ring(S.colR + 0.001, 0.005, GEN.trim, 48), 0, -0.025, 0, hg));
-    joint(at(ring(S.colR + 0.002, 0.004, this.collarMat, 48), 0, 0, 0, hg));
+    at(prism(8, S.colR, 0.05, GEN.armor), 0, -0.025, 0, hg);
+    joint(at(ring8(S.colR + 0.001, 0.005, GEN.trim), 0, 0.025, 0, hg));
+    joint(at(ring8(S.colR + 0.001, 0.005, GEN.trim), 0, -0.025, 0, hg));
+    joint(at(ring8(S.colR + 0.002, 0.004, this.collarMat), 0, 0, 0, hg));
     for (const sy of [1, -1]) {
-      joint(at(cyl(NECK_R + 0.012, 0.012, GEN.trim, 32), 0, sy > 0 ? 0.024 : -0.036, 0, hg));
-      joint(at(ring(NECK_R + 0.012, 0.0025, this.collarMat, 32), 0, sy * 0.036, 0, hg));
+      joint(at(prism(8, NECK_R + 0.012, 0.012, GEN.trim), 0, sy > 0 ? 0.024 : -0.036, 0, hg));
+      joint(at(ring8(NECK_R + 0.012, 0.0025, this.collarMat), 0, sy * 0.036, 0, hg));
     }
     // the trunnions: a thick faceted axle each side, a bolted hub on the collar with a lit index mark (so you can
     // see it turn), running through the bearings; the right one carries the drive gear
@@ -149,7 +154,7 @@ export class ThrottlerHourglass extends Tower3D {
       const len = axEnd - S.colR + 0.004;
       joint(at(new THREE.Mesh(new THREE.CylinderGeometry(AX, AX, len, 8).rotateZ(Math.PI / 2), GEN.gunmetal), sx * (S.colR - 0.004 + len / 2), 0, 0, hg));
       const hub = at(new THREE.Group(), sx * (S.colR + 0.006), 0, 0, hg);
-      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.014, 28).rotateZ(Math.PI / 2), GEN.armor), 0, 0, 0, hub));
+      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.014, 8).rotateY(Math.PI / 8).rotateZ(Math.PI / 2), GEN.armor), 0, 0, 0, hub));
       for (let k = 0; k < 6; k++) {
         const a = (k / 6) * Math.PI * 2;
         joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.006, 6).rotateZ(Math.PI / 2), GEN.trim), sx * 0.009, Math.sin(a) * 0.028, Math.cos(a) * 0.028, hub));
@@ -214,10 +219,10 @@ export class ThrottlerHourglass extends Tower3D {
         const v = p.map(([rr, yy]) => new THREE.Vector3(Math.sin(a) * (rr + 0.003), yy, Math.cos(a) * (rr + 0.003)));
         for (let i = 1; i < v.length; i++) hg.add(joint(strut(v[i - 1], v[i], lit ? 0.0035 : 0.0045, lit ? this.litMat : GEN.trim)));
       }
-      joint(at(ring(S.R + 0.006, 0.004, GEN.trim, 8), 0, sgn * y1, 0, hg)).rotation.y = Math.PI / 4; // the shoulder band
+      joint(at(ring8(S.R + 0.006, 0.004, GEN.trim), 0, sgn * y1, 0, hg)); // the shoulder band, on the facet edges
       // the end cap: a heavy bolted disc with an inlet ring 
       const cy = sgn * S.H;
-      at(cyl(S.capR, CAP_T, GEN.armor, 40), 0, sgn > 0 ? cy : cy - CAP_T, 0, hg);
+      at(prism(8, S.capR, CAP_T, GEN.armor), 0, sgn > 0 ? cy : cy - CAP_T, 0, hg);
       // Mk II on, the hourglass gets its frame: a heavy octagonal plate over each cap, and the cap's lit inlet
       // ring and bolts move out onto it
       const face = sgn > 0 ? cy + CAP_T + (T >= 2 ? FRAME_T : 0) : cy - CAP_T - (T >= 2 ? FRAME_T : 0);
@@ -227,13 +232,13 @@ export class ThrottlerHourglass extends Tower3D {
         joint(plate);
         joint(at(new THREE.Mesh(new THREE.CylinderGeometry(S.R + FRAME_OUT + 0.003, S.R + FRAME_OUT + 0.003, 0.006, 8).rotateY(Math.PI / 8), GEN.trim), 0, sgn * (S.H + CAP_T + FRAME_T * 0.5), 0, hg));
       }
-      joint(at(ring((T >= 2 ? S.R + FRAME_OUT : S.capR) * 0.97, 0.005, GEN.trim, T >= 2 ? 8 : 48), 0, face, 0, hg)).rotation.y = T >= 2 ? Math.PI / 4 : 0;
-      joint(at(ring(S.capR * 0.45, 0.004, this.litMat, 32), 0, face + sgn * 0.001, 0, hg));
+      joint(at(ring8((T >= 2 ? S.R + FRAME_OUT : S.capR) * 0.97, 0.005, GEN.trim), 0, face, 0, hg));
+      joint(at(ring8(S.capR * 0.45, 0.004, this.litMat), 0, face + sgn * 0.001, 0, hg));
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
         joint(at(cyl(0.007, 0.006, GEN.trim, 8), Math.sin(a) * boltR, sgn > 0 ? face : face - 0.006, Math.cos(a) * boltR, hg));
       }
-      joint(at(cyl(S.capR * 0.98, 0.01, GEN.gunmetal, 40), 0, sgn > 0 ? cy - 0.01 : cy, 0, hg)); // where the bulb seats in the cap
+      joint(at(prism(8, S.capR * 0.98, 0.01, GEN.gunmetal), 0, sgn > 0 ? cy - 0.01 : cy, 0, hg)); // where the bulb seats in the cap
     }
 
     /* ----------------------------- Mk II on: the hourglass's own frame (pillars) */
@@ -255,7 +260,7 @@ export class ThrottlerHourglass extends Tower3D {
       for (let k = 0; k < 4; k++) {
         const a = 45 * D + k * 90 * D, px = Math.sin(a) * PY * Math.SQRT2, pz = Math.cos(a) * PY * Math.SQRT2;
         const g = at(new THREE.Group(), px, 0.075, pz, r); g.rotation.y = a; // local +Z outward
-        joint(at(chamfered(0.085, 0.025, 0.02, GEN.gunmetal), 0, 0, 0, g));
+        joint(at(oct(0.085, 0.025, GEN.gunmetal), 0, 0, 0, g));
         at(box(0.055, top - 0.075, 0.055, GEN.armor, 0.008), 0, 0.02, 0, g);
         joint(at(box(0.007, top - 0.2, 0.004, this.litMat, 0.001), 0, 0.06, -0.0285, g)); // status strip (inner face)
         joint(at(box(0.062, 0.012, 0.062, GEN.trim, 0.003), 0, top - 0.075 - 0.004, 0, g));
@@ -289,9 +294,9 @@ export class ThrottlerHourglass extends Tower3D {
         }
       }
       // the hub where the crown arms meet over the hourglass
-      at(cyl(0.055, 0.03, GEN.armor, 32), 0, top - 0.028, 0, r);
-      joint(at(ring(0.056, 0.004, GEN.trim, 40), 0, top + 0.002, 0, r));
-      joint(at(ring(0.04, 0.004, T === 4 ? this.collarMat : this.litMat, 32), 0, top + 0.003, 0, r));
+      at(prism(8, 0.058, 0.03, GEN.armor), 0, top - 0.028, 0, r);
+      joint(at(ring8(0.059, 0.004, GEN.trim), 0, top + 0.002, 0, r));
+      joint(at(ring8(0.042, 0.004, T === 4 ? this.collarMat : this.litMat), 0, top + 0.003, 0, r));
       if (T === 4) for (let k = 0; k < 4; k++) { // lit bands round the post tops
         const a = 45 * D + k * 90 * D;
         joint(at(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.006, 0.06), this.collarMat), Math.sin(a) * PY * Math.SQRT2, top - 0.05, Math.cos(a) * PY * Math.SQRT2, r)).rotation.y = a;
