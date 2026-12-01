@@ -32,11 +32,11 @@ const ease = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 /** Per tier: bulb half-height, bulb radius, cap radius, neck height, collar radius, trunnion stand x, post top. */
 const SPEC = {
   1: { H: 0.15, R: 0.085, capR: 0.075, neck: 0.31, colR: 0.066, standX: 0.15, post: 0 },
-  2: { H: 0.19, R: 0.1, capR: 0.09, neck: 0.435, colR: 0.076, standX: 0.18, post: 0 },
+  2: { H: 0.16, R: 0.088, capR: 0.078, neck: 0.395, colR: 0.07, standX: 0.165, post: 0 },
   3: { H: 0.23, R: 0.11, capR: 0.1, neck: 0.475, colR: 0.083, standX: 0.2, post: 0.865 },
   4: { H: 0.26, R: 0.12, capR: 0.11, neck: 0.506, colR: 0.09, standX: 0.21, post: 0.927 },
 } as const;
-const NECK_R = 0.026, CAP_T = 0.035, PY = 0.25, FRAME_T = 0.022, FRAME_OUT = 0.047; // neck opening, end cap thickness, corner post offset
+const NECK_R = 0.026, CAP_T = 0.035, PY = 0.25, FRAME_T = 0.017, FRAME_OUT = 0.04; // neck opening, end cap thickness, corner post offset
 /** Display cell size; a stream packet's interval and fall speed (rows/s); an idle window's length (s); gravity on the sand after a flip (rows/s²). */
 const CELL = 0.0065, PK_DT = 0.16, PK_SPEED = 25, WINDOW = 13, FALL_G = 260;
 
@@ -240,12 +240,12 @@ export class ThrottlerHourglass extends Tower3D {
     // four armored pillars join the plates, in pairs either side of each axle (clear of the front display and of
     // the trunnions); they turn over with the glass
     if (T >= 2) {
-      const pr = S.R + 0.029, top = S.H + CAP_T;
+      const pr = S.R + 0.025, top = S.H + CAP_T;
       for (const deg of [67.5, 112.5, 247.5, 292.5]) {
         const a = deg * D, x = Math.sin(a) * pr, z = Math.cos(a) * pr;
-        const col = at(new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, top * 2, 8).rotateY(Math.PI / 8), GEN.armor), x, 0, z, hg);
+        const col = at(new THREE.Mesh(new THREE.CylinderGeometry(0.0125, 0.0125, top * 2, 8).rotateY(Math.PI / 8), GEN.armor), x, 0, z, hg);
         joint(col);
-        for (const y of [-top + 0.012, -S.H * 0.45, 0, S.H * 0.45, top - 0.012]) joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.0195, 0.0195, 0.009, 8).rotateY(Math.PI / 8), GEN.trim), x, y, z, hg));
+        for (const y of [-top + 0.012, -S.H * 0.45, 0, S.H * 0.45, top - 0.012]) joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0155, 0.008, 8).rotateY(Math.PI / 8), GEN.trim), x, y, z, hg));
       }
     }
 
