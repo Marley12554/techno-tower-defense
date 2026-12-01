@@ -24,7 +24,6 @@ import * as THREE from 'three';
 import { GEN, ROLE, at, box, cyl, joint, ring, strut } from './kit';
 import { Tower3D } from './core';
 import { Aperture } from './aperture';
-import { DataStream } from './datastream';
 import { Ram, chamfered } from './blockouts';
 import { FALL_FS, FALL_VS, FIELD_FS, FIELD_VS } from './throttler';
 
@@ -40,21 +39,7 @@ const SPEC = {
 } as const;
 const NECK_R = 0.026, CAP_T = 0.035, PY = 0.25; // neck opening, end cap thickness, corner post offset
 
-const FILL_VS = `varying float vY; varying vec3 vP; void main() { vY = position.y; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-/** The light held in a bulb: shown only between uMin and uMax (the bulb's own frame), drifting glints, no liquid. */
-const FILL_FS = `
-uniform float uMin; uniform float uMax; uniform float uT; uniform vec3 uColor; uniform float uOpacity; varying float vY; varying vec3 vP;
-float hash(float n) { return fract(sin(n * 91.7) * 43758.5453); }
-void main() {
-  if (vY < uMin || vY > uMax) discard;
-  float a = atan(vP.z, vP.x) * 9.0, c = floor(a);
-  float f = fract(vY * 40.0 + uT * (0.15 + 0.25 * hash(c)) + hash(c) * 9.0);
-  float glint = step(0.8, hash(c * 3.3 + floor(vY * 40.0 + uT * 0.2))) * smoothstep(0.7, 0.95, f) * smoothstep(1.0, 0.95, f);
-  float edge = 1.0 + 0.6 * (1.0 - smoothstep(0.0, 0.012, uMax - vY)); // the surface of the pile glows a little brighter
-  gl_FragColor = vec4(uColor * (0.55 + 1.6 * glint) * edge * uOpacity, 1.0);
-}`;
-
-type Fill = { uMin: { value: number }; uMax: { value: number }; uT: { value: number } };
+type Slot = { x: number; y: number; z: number; yaw: number };
 
 export class ThrottlerHourglass extends Tower3D {
   /** Mk III on: malware in the falling light is exposed (+25%); the lab shows the violet cracks. */
@@ -63,10 +48,16 @@ export class ThrottlerHourglass extends Tower3D {
   private rot = 0;
   private iris: Aperture;
   private hole: number;
-  private fall: DataStream;
-  private fillA: Fill;
-  private fillB: Fill;
-  private s = 0.85; // share of the light in the bulb that's on top
+  /** The packets: small lit cubes stacked in the bulbs (data, never liquid), one instanced mesh per bulb. */
+  private pkA!: THREE.InstancedMesh;
+  private pkB!: THREE.InstancedMesh;
+  private slots: Slot[] = [];
+  private orderTop: number[] = [];
+  private orderBot: number[] = [];
+  private topN = 0;
+  private botN = 0;
+  private drops: { m: THREE.Mesh; y: number; v: number; u: number }[] = [];
+  private dropT = 0;
   private state: 'run' | 'release' | 'flip' | 'engage' = 'run';
   private st = 0;
   private grind = 0;
@@ -156,24 +147,21 @@ export class ThrottlerHourglass extends Tower3D {
     this.hole = 0.03;
     this.iris = new Aperture({ n: T === 1 ? 9 : 12, span: T === 1 ? 150 : 130, open: 0.04, closed: 0.005, ro: S.colR - 0.012, mat: new THREE.MeshStandardMaterial({ color: '#8a86a3', metalness: 0.45, roughness: 0.38 }) });
     at(this.iris.group, 0, 0.026, 0, hg);
-    // the bulbs: shells of light held by machined ribs, ending in heavy bolted caps
-    const prof = (sgn: number): [number, number][] => [[NECK_R, 0.03], [S.R * 0.55, S.H * 0.2], [S.R * 0.93, S.H * 0.45], [S.R, S.H * 0.68], [S.capR * 0.96, S.H]].map(([rr, yy]) => [rr, sgn * yy] as [number, number]);
-    const shell = new THREE.MeshBasicMaterial({ color: COL.clone().multiplyScalar(0.9), transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const fillMat = () => new THREE.ShaderMaterial({ uniforms: { uMin: { value: 0 }, uMax: { value: 0 }, uT: { value: 0 }, uColor: { value: COL.clone().multiplyScalar(1.25) }, uOpacity: { value: 0.62 } }, vertexShader: FILL_VS, fragmentShader: FILL_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-    const fills: Fill[] = [];
+    // the bulbs: faceted, straight-sided glass (the computer icon's hourglass, not a flask), a machined rib on
+    // every facet edge and a band at the shoulder, ending in heavy bolted caps
+    const y1 = S.H * 0.72;
+    const prof = (sgn: number): [number, number][] => ([[NECK_R, 0.03], [S.R, y1], [S.capR * 0.96, S.H]] as [number, number][]).map(([rr, yy]) => [rr, sgn * yy]);
+    const shell = new THREE.MeshBasicMaterial({ color: COL.clone().multiplyScalar(0.8), transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     for (const sgn of [1, -1]) {
       const p = prof(sgn);
       const pts = (sgn > 0 ? p : [...p].reverse()).map(([rr, yy]) => new THREE.Vector2(rr, yy));
-      hg.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 40), shell));
-      const fm = fillMat();
-      hg.add(new THREE.Mesh(new THREE.LatheGeometry(pts.map((v) => new THREE.Vector2(v.x * 0.9, v.y)), 40), fm));
-      fills.push(fm.uniforms as unknown as Fill);
-      const ribs = T === 1 ? 4 : 6;
-      for (let k = 0; k < ribs; k++) { // machined ribs, one of every three lit
-        const a = (k / ribs) * Math.PI * 2 + Math.PI / ribs;
-        const curve = new THREE.CatmullRomCurve3(p.map(([rr, yy]) => new THREE.Vector3(Math.sin(a) * (rr + 0.004), yy, Math.cos(a) * (rr + 0.004))));
-        hg.add(joint(new THREE.Mesh(new THREE.TubeGeometry(curve, 20, k % 3 === 0 ? 0.0035 : 0.005, 5), k % 3 === 0 ? this.litMat : GEN.trim)));
+      hg.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 8), shell));
+      for (let k = 0; k < 8; k++) { // a rib on each facet edge, two of them lit
+        const a = (k / 8) * Math.PI * 2, lit = k % 4 === 0;
+        const v = p.map(([rr, yy]) => new THREE.Vector3(Math.sin(a) * (rr + 0.003), yy, Math.cos(a) * (rr + 0.003)));
+        for (let i = 1; i < v.length; i++) hg.add(joint(strut(v[i - 1], v[i], lit ? 0.0035 : 0.0045, lit ? this.litMat : GEN.trim)));
       }
+      joint(at(ring(S.R + 0.006, 0.004, GEN.trim, 8), 0, sgn * y1, 0, hg)).rotation.y = Math.PI / 8; // the shoulder band
       // the end cap: a heavy bolted disc with an inlet ring (the pour comes in here when this end is up)
       const cy = sgn * S.H;
       at(cyl(S.capR, CAP_T, GEN.armor, 40), 0, sgn > 0 ? cy : cy - CAP_T, 0, hg);
@@ -185,11 +173,32 @@ export class ThrottlerHourglass extends Tower3D {
       }
       joint(at(cyl(S.capR * 0.98, 0.01, GEN.gunmetal, 40), 0, sgn > 0 ? cy - 0.01 : cy, 0, hg)); // where the bulb seats in the cap
     }
-    [this.fillA, this.fillB] = fills;
-    // the fall through the neck (world-fixed: it always falls down)
-    this.fall = new DataStream(COL, 0.1, 1);
-    this.fall.mesh.rotation.x = Math.PI;
-    at(this.fall.mesh, 0, S.neck - 0.028, 0, r);
+    // the packets: slots on a grid inside the bulb's shape; the top bulb fills up from the neck, the bottom one heaps up from its cap
+    const c = T === 1 ? 0.022 : 0.027, rAt = (y: number) => (y < y1 ? NECK_R + (S.R - NECK_R) * (y - 0.03) / (y1 - 0.03) : S.R + (S.capR * 0.96 - S.R) * (y - y1) / (S.H - y1));
+    for (let y = 0.03 + c * 0.6; y < S.H - c * 0.5; y += c) {
+      const lim = rAt(y) * 0.9 - c * 0.55;
+      for (let x = -S.R; x <= S.R; x += c) for (let z = -S.R; z <= S.R; z += c) {
+        const xx = x + c / 2, zz = z + c / 2;
+        if (Math.hypot(xx, zz) < lim) this.slots.push({ x: xx, y, z: zz, yaw: Math.random() * 0.6 - 0.3 });
+      }
+    }
+    const idx = this.slots.map((_, i) => i);
+    this.orderTop = [...idx].sort((a, b) => this.slots[a].y - this.slots[b].y);
+    this.orderBot = [...idx].sort((a, b) => (S.H - this.slots[a].y + 0.8 * Math.hypot(this.slots[a].x, this.slots[a].z)) - (S.H - this.slots[b].y + 0.8 * Math.hypot(this.slots[b].x, this.slots[b].z)));
+    const total = Math.floor(this.slots.length * 0.55);
+    this.topN = Math.round(total * 0.85); this.botN = total - this.topN;
+    const pkMat = new THREE.MeshStandardMaterial({ color: '#3b2d66', emissive: COL.clone(), emissiveIntensity: 0.45, metalness: 0.3, roughness: 0.35 });
+    const pkGeo = new THREE.BoxGeometry(c * 0.64, c * 0.64, c * 0.64);
+    this.pkA = new THREE.InstancedMesh(pkGeo, pkMat, this.slots.length);
+    this.pkB = new THREE.InstancedMesh(pkGeo, pkMat, this.slots.length);
+    hg.add(this.pkA, this.pkB);
+    this.place(this.pkA, this.orderTop, 1);
+    this.place(this.pkB, this.orderBot, -1);
+    // packets dropping through the neck, one at a time (world-fixed: they always fall down)
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Mesh(pkGeo, pkMat); m.visible = false; r.add(m);
+      this.drops.push({ m, y: 0, v: 0, u: -1 });
+    }
 
     /* ------------------------------------- Mk II on: corner posts, crown, nozzle */
     if (T >= 2) {
@@ -277,8 +286,24 @@ export class ThrottlerHourglass extends Tower3D {
     this.field.renderOrder = 2;
   }
 
+  /** Writes the bulb's packets in the order they fill: the first `count` instances are the ones shown. */
+  private place(mesh: THREE.InstancedMesh, order: number[], sgn: number): void {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
+    order.forEach((si, i) => {
+      const sl = this.slots[si];
+      m.compose(p.set(sl.x, sgn * sl.y, sl.z), q.setFromEuler(e.set(0, sl.yaw, 0)), one);
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+  /** Height above the bottom cap of the next free place on the heap. */
+  private heapTop(): number {
+    const i = Math.min(this.botN, this.orderBot.length - 1);
+    return this.S.H - this.slots[this.orderBot[i]].y;
+  }
+
   /** Test hook: run the top out so it turns over now. */
-  flipNow(): void { if (this.state === 'run') this.s = 0.01; }
+  flipNow(): void { if (this.state === 'run') { this.botN += this.topN; this.topN = 0; } }
 
   protected animate(dt: number, t: number, targets: THREE.Vector3[]): void {
     const near = targets.length > 0, S = this.S;
@@ -295,39 +320,45 @@ export class ThrottlerHourglass extends Tower3D {
     this.iris.setHole(this.hole);
     const open = Math.max(0, this.hole / 0.04);
 
-    // the light runs from the top bulb to the bottom; when the top runs out the hourglass turns over
+    // packets drop through the neck one at a time; throttled they come slower and evenly spaced; grinding
+    // they slow to a sparse drip. When the top runs out, the hourglass turns over.
     const flowing = this.state === 'run' || this.state === 'engage';
+    const inFlight = this.drops.some((d) => d.u >= 0);
     if (this.state === 'run') {
-      this.s = Math.max(0, this.s - dt * 0.11 * open * open);
-      if (this.s <= 0.015) { this.state = this.clamps.length ? 'release' : 'flip'; this.st = 0; }
+      this.dropT -= dt;
+      if (this.topN > 0 && this.dropT <= 0) {
+        this.dropT = (0.2 / Math.max(0.05, open * open)) * (1 + 1.6 * g);
+        const d = this.drops.find((q) => q.u < 0);
+        if (d) { this.topN--; d.u = 0; d.y = S.neck - 0.03; d.v = 0.05; d.m.visible = true; d.m.position.set(0, d.y, 0); }
+      }
+      if (this.topN === 0 && !inFlight) { this.state = this.clamps.length ? 'release' : 'flip'; this.st = 0; }
     } else {
       this.st += dt;
       if (this.state === 'release' && this.st > 0.6) { this.state = 'flip'; this.st = 0; }
       else if (this.state === 'flip') {
         const u = Math.min(1, this.st / 2.0);
         this.hg.rotation.x = this.rot + Math.PI * ease(u);
-        if (u >= 1) { this.rot += Math.PI; this.hg.rotation.x = this.rot; this.s = 1 - this.s; this.state = this.clamps.length ? 'engage' : 'run'; this.st = 0; }
+        if (u >= 1) {
+          this.rot += Math.PI; this.hg.rotation.x = this.rot;
+          [this.topN, this.botN] = [this.botN, this.topN];
+          const aUp = Math.round(this.rot / Math.PI) % 2 === 0; // bulb A is the +y half; refill orders for the bulbs' new roles
+          this.place(this.pkA, aUp ? this.orderTop : this.orderBot, 1);
+          this.place(this.pkB, aUp ? this.orderBot : this.orderTop, -1);
+          this.state = this.clamps.length ? 'engage' : 'run'; this.st = 0;
+        }
       } else if (this.state === 'engage' && this.st > 0.5) { this.state = 'run'; this.st = 0; }
     }
-    // the fills: in each bulb's own frame. Bulb A is the hourglass's +y half; it's on top when rot is an even turn
-    const aUp = Math.round(this.rot / Math.PI) % 2 === 0, H = S.H, k = 0.9;
-    const topAmt = this.s, botAmt = 1 - this.s;
-    if (aUp) {
-      this.fillA.uMin.value = 0.03; this.fillA.uMax.value = 0.03 + topAmt * H * k;
-      this.fillB.uMin.value = -H; this.fillB.uMax.value = -H + botAmt * H * k;
-    } else {
-      this.fillA.uMin.value = H - botAmt * H * k; this.fillA.uMax.value = H;
-      this.fillB.uMin.value = -0.03 - topAmt * H * k; this.fillB.uMax.value = -0.03;
+    const aUp = Math.round(this.rot / Math.PI) % 2 === 0;
+    (aUp ? this.pkA : this.pkB).count = this.topN;
+    (aUp ? this.pkB : this.pkA).count = this.botN;
+    const landY = S.neck - S.H + this.heapTop();
+    for (const d of this.drops) {
+      if (d.u < 0) continue;
+      d.v += 1.6 * dt; d.y -= d.v * dt; d.u += dt;
+      d.m.position.y = d.y; d.m.rotation.y += dt * 2;
+      if (d.y <= landY) { d.u = -1; d.m.visible = false; this.botN = Math.min(this.slots.length, this.botN + 1); }
     }
-    this.fillA.uT.value = this.fillB.uT.value = t;
-    // the fall: from the neck down to the pile in the lower bulb; throttled it breaks into spaced drops
-    const pileY = S.neck - H + botAmt * H * k;
-    this.fall.mesh.visible = flowing && this.s > 0.015;
-    this.fall.u.uHeight.value = Math.max(0.02, S.neck - 0.028 - pileY);
-    this.fall.u.uRadius.value = Math.max(0.004, this.hole * 0.6);
-    this.fall.u.uMeter.value = this.meter;
-    this.fall.u.uFadeIn.value = 0.02;
-    this.fall.advance(dt, (0.6 - 0.32 * this.meter) * (1 - 0.6 * g));
+    void flowing;
 
     // Deadlock's clamps: they grip the collar, squeeze harder as it grinds, and let go for the flip
     const want = this.state === 'release' || this.state === 'flip' ? 0 : 1;
