@@ -49,7 +49,7 @@ const TURN = 0.6; // actuator ring travel, radians, open > closed
 /** Irises rest partly closed so the blades read as an iris, not a plain hole. */
 const REST = 0.4;
 
-const FALL_VS = `
+export const FALL_VS = `
 uniform vec3 uEm; uniform float uR; uniform float uA; uniform float uSpan; varying vec2 vUv;
 void main() {
   float u = position.x, v = position.y;
@@ -60,7 +60,7 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 /** A curtain of light flowing outward from a lens and pouring down at the edge of the range. */
-const FALL_FS = `
+export const FALL_FS = `
 uniform float uT; uniform float uOpacity; uniform vec3 uColor; varying vec2 vUv;
 float hash(float n) { return fract(sin(n * 91.7) * 43758.5453); }
 void main() {
@@ -75,9 +75,9 @@ void main() {
   gl_FragColor = vec4(uColor * (0.3 + streak * line * 0.9) * fade * uOpacity, 1.0);
 }`;
 
-const FIELD_VS = `varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+export const FIELD_VS = `varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 /** Thin bands drifting inward toward the tower: traffic being compressed. */
-const FIELD_FS = `
+export const FIELD_FS = `
 uniform float uT; uniform float uOpacity; uniform vec3 uColor; varying vec2 vP;
 void main() {
   float r = length(vP);
