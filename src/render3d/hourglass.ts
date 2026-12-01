@@ -38,8 +38,8 @@ const SPEC = {
   4: { H: 0.26, R: 0.12, capR: 0.11, neck: 0.46, colR: 0.09, standX: 0.21, post: 0.82 },
 } as const;
 const NECK_R = 0.026, CAP_T = 0.035, PY = 0.25; // neck opening, end cap thickness, corner post offset
-/** Display cell size; a stream packet's interval and fall speed (rows/s); an idle window's length (s). */
-const CELL = 0.0065, PK_DT = 0.16, PK_SPEED = 25, WINDOW = 13;
+/** Display cell size; a stream packet's interval and fall speed (rows/s); an idle window's length (s); gravity on the sand after a flip (rows/s²). */
+const CELL = 0.0065, PK_DT = 0.16, PK_SPEED = 25, WINDOW = 13, FALL_G = 260;
 
 export class ThrottlerHourglass extends Tower3D {
   /** Mk III on: malware in the falling light is exposed (+25%); the lab shows the violet cracks. */
@@ -53,15 +53,20 @@ export class ThrottlerHourglass extends Tower3D {
   private N: number;
   private rowW: number[] = [];
   private total: number;
+  /** Amounts in the draining bulb (`src`) and the filling one. */
   private top = 0;
   private bot = 0;
-  /** The row the top block rests on: after a flip it starts against the cap and falls to the neck one row at a time. */
-  private settle = 0;
-  private settleT = 0;
+  /** Which bulb is draining: 'a' is the +y half. It changes the moment the flip starts. */
+  private src: 'a' | 'b' = 'a';
+  /** The draining block's floor, in rows out from the neck, and its speed: gravity moves it. Against the cap
+   *  after a flip, it starts to slide once the turn tips the cap above the neck and falls to the neck. */
+  private fall = 0;
+  private fallV = 0;
   private disp: { a: DispU; b: DispU };
   /** The stream through the neck: packets of lit cells falling down the bottom bulb's front facet. */
   private packets: { head: number; len: number; q: number; landed: boolean }[] = [];
   private emitT = 0;
+  private srcAtRun: 'a' | 'b' = 'a';
   private scanT = 0;
   private state: 'run' | 'release' | 'flip' | 'engage' = 'run';
   private st = 0;
@@ -159,8 +164,8 @@ export class ThrottlerHourglass extends Tower3D {
     for (let k = 0; k < N; k++) this.rowW.push(rAt(0.03 + (k + 0.5) * CELL) / S.R);
     // whole rows from the cap, so at the flip nothing is half a row
     this.total = this.rowW.slice(N - Math.round(N * 0.6)).reduce((x, c) => x + c, 0);
-    this.top = this.total * 0.75; this.bot = this.total - this.top;
-    const mkDisp = (): DispU => ({ uCS: { value: CELL }, uN: { value: N }, uLo: { value: 0 }, uHi: { value: 0 }, uPR: { value: -1 }, uPF: { value: 0 }, uDrain: { value: 0 }, uFront: { value: 0 }, uT: { value: 0 }, uPk: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-100, 0)) }, uGlow: { value: 1 }, uColor: { value: COL.clone() } });
+    this.top = this.rowW.slice(0, Math.round(N * 0.45)).reduce((x, c) => x + c, 0); this.bot = this.total - this.top;
+    const mkDisp = (): DispU => ({ uCS: { value: CELL }, uN: { value: N }, uLo: { value: 0 }, uHi: { value: 0 }, uDrain: { value: 0 }, uFront: { value: 0 }, uT: { value: 0 }, uPk: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-100, 0)) }, uGlow: { value: 1 }, uColor: { value: COL.clone() } });
     this.disp = { a: mkDisp(), b: mkDisp() };
     for (const sgn of [1, -1]) {
       const p = prof(sgn);
@@ -256,24 +261,25 @@ export class ThrottlerHourglass extends Tower3D {
   }
 
   /**
-   * Where `amount` sits in a bulb: rows [lo, hi) full and a fraction `pf` of row `pr`. The top bulb's block rests on
-   * row `floor` (counted out from the neck) with its surface toward the cap; the bottom bulb's rests on the cap.
+   * Which rows are lit for `amount` in a bulb, whole rows only. The draining block rests on row `floor` (counted
+   * out from the neck) and a row stays lit while any of it is left; the filling block rests on the cap and a row
+   * lights once it is full.
    */
-  private layout(amount: number, top: boolean, floor = 0): { lo: number; hi: number; pr: number; pf: number } {
+  private rows(amount: number, draining: boolean, floor = 0): { lo: number; hi: number } {
     const N = this.N, W = this.rowW;
     let a = amount;
-    if (top) {
+    if (draining) {
       let r = floor;
-      while (r < N && a >= W[r] - 1e-6) a -= W[r++];
-      return { lo: floor, hi: r, pr: r, pf: r < N ? Math.max(0, a) / W[r] : 0 };
+      while (r < N && a > 1e-6) a -= W[r++];
+      return { lo: floor, hi: r };
     }
     let r = N - 1;
     while (r >= 0 && a >= W[r] - 1e-6) a -= W[r--];
-    return { lo: r + 1, hi: N, pr: r, pf: r >= 0 ? Math.max(0, a) / W[r] : 0 };
+    return { lo: r + 1, hi: N };
   }
 
   /** Test hook: run the top out so it turns over now. */
-  flipNow(): void { if (this.state === 'run' && !this.settle) { this.bot = this.total; this.top = 0; this.packets.length = 0; } }
+  flipNow(): void { if (this.state === 'run' && !this.fall) { this.bot = this.total; this.top = 0; this.packets.length = 0; } }
 
   protected animate(dt: number, t: number, targets: THREE.Vector3[]): void {
     const near = targets.length > 0, S = this.S;
@@ -290,54 +296,69 @@ export class ThrottlerHourglass extends Tower3D {
     this.iris.setHole(this.hole);
     const open = Math.max(0, this.hole / 0.04);
 
-    // the window runs down: the top block's surface row clears in a sweep, packet by packet, and each packet falls
-    // down the bottom bulb's front facet and lands on the block building up from the cap. Idle the packets touch
-    // (a continuous stream); throttled they shorten and space out (rate limiting you can see); grinding, further.
-    if (this.state === 'run') {
+    // the window runs down: packets leave the draining block's surface row (it goes dark as a whole once it's
+    // used up) and fall down the other bulb's front facet; a row there lights as a whole once it's full. Idle the
+    // packets touch (a continuous stream); throttled they shorten and space out; grinding, further.
+    let flipU = 0;
+    if (this.state === 'flip') flipU = Math.min(1, this.st / 2.0);
+    const pouring = !this.fall && (this.state === 'run' || this.state === 'engage' || (this.state === 'flip' && flipU > 0.85));
+    if (pouring) {
       this.emitT -= dt;
-      if (this.top > 1e-6 && !this.settle && this.emitT <= 0) {
+      if (this.top > 1e-6 && this.emitT <= 0) {
         const q = Math.min(this.top, (this.total * PK_DT) / WINDOW);
         this.top -= q;
         const len = Math.max(2, Math.round(4 - 2 * this.meter - g));
         this.packets.push({ head: 0, len, q, landed: false });
         this.emitT = PK_DT * (1 + 2 * this.meter * (1 - open * 0.5)) * (1 + 2.2 * g);
       }
-      if (this.top <= 1e-6 && !this.packets.length) { this.top = 0; this.bot = this.total; this.state = this.clamps.length ? 'release' : 'flip'; this.st = 0; }
+    }
+    if (this.state === 'run') {
+      if (this.top <= 1e-6 && !this.packets.length) { this.state = this.clamps.length ? 'release' : 'flip'; this.st = 0; }
     } else {
       this.st += dt;
       if (this.state === 'release' && this.st > 0.6) { this.state = 'flip'; this.st = 0; }
       else if (this.state === 'flip') {
-        const u = Math.min(1, this.st / 2.0);
-        this.hg.rotation.x = this.rot + Math.PI * ease(u);
-        if (u >= 1) {
+        if (this.src === this.srcAtRun) { // the turn begins: the full bulb becomes the source,
+          this.src = this.src === 'a' ? 'b' : 'a'; //       its rows still resting against its cap
+          this.top = this.total; this.bot = 0;
+          this.fall = this.rows(this.total, false).lo; this.fallV = 0;
+        }
+        this.hg.rotation.x = this.rot + Math.PI * ease(flipU);
+        if (flipU >= 1) {
           this.rot += Math.PI; this.hg.rotation.x = this.rot;
-          // the full bulb is now on top with its rows still against its cap: they fall to the neck, a row at a time
-          this.settle = this.layout(this.bot, false).lo; this.settleT = 0.1;
-          [this.top, this.bot] = [this.bot, this.top];
           this.state = this.clamps.length ? 'engage' : 'run'; this.st = 0;
         }
       } else if (this.state === 'engage' && this.st > 0.5) { this.state = 'run'; this.st = 0; }
     }
-    if (this.settle > 0 && (this.settleT -= dt) <= 0) { this.settle--; this.settleT = 0.03; }
-    let low = this.layout(this.bot, false);
-    for (let i = this.packets.length - 1; i >= 0; i--) {
-      const k = this.packets[i], pile = low.pf > 0 ? low.pr : low.lo; // the first lit row from the neck
-      k.head += PK_SPEED * dt;
-      if (!k.landed && k.head >= pile) { k.landed = true; this.bot += k.q; low = this.layout(this.bot, false); }
-      if (k.head - k.len >= pile) this.packets.splice(i, 1);
+    if (this.state === 'run') this.srcAtRun = this.src;
+    // gravity on the sand: how far the cap is above the neck along the bulb's axis (sin of the tilt past level);
+    // past the angle of repose the block slides toward the neck and lands there
+    if (this.fall > 0) {
+      const tilt = this.state === 'flip' ? Math.PI * ease(flipU) : Math.PI;
+      const pull = Math.max(0, -Math.cos(tilt) - 0.3) / 0.7;
+      this.fallV += FALL_G * pull * dt;
+      this.fall = Math.max(0, this.fall - this.fallV * dt);
+      if (this.fall === 0) this.fallV = 0;
     }
-    const aUp = Math.round(this.rot / Math.PI) % 2 === 0;
-    const up = aUp ? this.disp.a : this.disp.b, dn = aUp ? this.disp.b : this.disp.a;
-    const hi = this.layout(this.top, true, this.settle);
-    up.uLo.value = hi.lo; up.uHi.value = hi.hi; up.uPR.value = hi.pr; up.uPF.value = hi.pf; up.uDrain.value = 1;
-    dn.uLo.value = low.lo; dn.uHi.value = low.hi; dn.uPR.value = low.pr; dn.uPF.value = low.pf; dn.uDrain.value = 0;
+    let low = this.rows(this.bot, false);
+    for (let i = this.packets.length - 1; i >= 0; i--) {
+      const k = this.packets[i], land = low.lo - 1; // the row being filled, just above the lit pile
+      k.head += PK_SPEED * dt;
+      if (!k.landed && k.head >= land) { k.landed = true; this.bot += k.q; low = this.rows(this.bot, false); }
+      if (k.head - k.len >= land) this.packets.splice(i, 1);
+    }
+    const up = this.src === 'a' ? this.disp.a : this.disp.b, dn = this.src === 'a' ? this.disp.b : this.disp.a;
+    const hi = this.rows(this.top, true, Math.floor(this.fall));
+    up.uLo.value = hi.lo; up.uHi.value = hi.hi; up.uDrain.value = 1;
+    dn.uLo.value = low.lo; dn.uHi.value = low.hi; dn.uDrain.value = 0;
     for (let i = 0; i < 8; i++) {
       const k = this.packets[i];
       up.uPk.value[i].set(-100, 0);
-      dn.uPk.value[i].set(k ? Math.floor(k.head) : -100, k ? k.len : 0);
+      dn.uPk.value[i].set(k ? k.head : -100, k ? k.len : 0);
     }
     this.scanT += dt * (1 + 0.6 * this.alert);
-    for (const u of [up, dn]) { u.uFront.value = aUp ? 0 : Math.PI; u.uT.value = this.scanT; u.uGlow.value = 1 + 0.25 * this.alert; }
+    const front = Math.cos(this.hg.rotation.x) >= 0 ? 0 : Math.PI;
+    for (const u of [up, dn]) { u.uFront.value = front; u.uT.value = this.scanT; u.uGlow.value = 1 + 0.25 * this.alert; }
 
     // Deadlock's clamps: they grip the collar, squeeze harder as it grinds, and let go for the flip
     const want = this.state === 'release' || this.state === 'flip' ? 0 : 1;
@@ -368,8 +389,7 @@ export class ThrottlerHourglass extends Tower3D {
 }
 
 type DispU = {
-  uCS: { value: number }; uN: { value: number }; uLo: { value: number }; uHi: { value: number }; uPR: { value: number };
-  uPF: { value: number }; uDrain: { value: number }; uFront: { value: number }; uT: { value: number };
+  uCS: { value: number }; uN: { value: number }; uLo: { value: number }; uHi: { value: number }; uDrain: { value: number }; uFront: { value: number }; uT: { value: number };
   uPk: { value: THREE.Vector2[] }; uGlow: { value: number }; uColor: { value: THREE.Color };
 };
 
@@ -384,7 +404,7 @@ varying vec3 vP;
 void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
 `;
 const DISP_FS = /* glsl */ `
-uniform float uCS, uN, uLo, uHi, uPR, uPF, uDrain, uFront, uT, uGlow;
+uniform float uCS, uN, uLo, uHi, uDrain, uFront, uT, uGlow;
 uniform vec2 uPk[8];
 uniform vec3 uColor;
 varying vec3 vP;
@@ -395,32 +415,28 @@ void main() {
   float u = vP.x * cos(ac) - vP.z * sin(ac); // flat coordinate across this facet
   float fr = (abs(vP.y) - 0.03) / uCS, row = floor(fr), fy = fract(fr);
   float fc = u / uCS, col = floor(fc), fx = fract(fc);
-  float w = max(fwidth(fr), fwidth(fc)), g = 0.08, aa = w * 0.75;
+  // hairline gaps, faded out before they get thinner than a pixel (that's where a grid starts to shimmer)
+  float w = max(fwidth(fr), fwidth(fc)), g = 0.1, aa = w * 0.75;
   float cell = smoothstep(g, g + aa, fy) * smoothstep(1.0 - g, 1.0 - g - aa, fy) * smoothstep(g, g + aa, fx) * smoothstep(1.0 - g, 1.0 - g - aa, fx);
-  cell = mix(cell, 1.0, smoothstep(0.16, 0.38, w));
-  // the sweep: left to right across the side facing the camera (the back clears quickly at either end)
-  float ca = ac + (col + 0.5) * uCS / max(0.01, length(vP.xz));
-  float p = (mod(ca - uFront + 2.0 * PI, 2.0 * PI) / (2.0 * PI) - 0.2) / 0.6;
+  cell = mix(1.0, cell, smoothstep(0.4, 1.0, g / max(w, 1e-4)));
   bool inRows = row >= 0.0 && row < uN - 0.5;
-  float lit = step(uLo - 0.5, row) * step(row, uHi - 0.5);
-  bool part = abs(row - uPR) < 0.5 && uPF > 0.0;
-  if (part) lit = uDrain > 0.5 ? step(-0.34 + 1.68 * (1.0 - uPF), p) : step(p, -0.34 + 1.68 * uPF);
-  // the stream: packets falling down the front facet, two cells wide, above the pile
+  float lit = inRows ? step(uLo - 0.5, row) * step(row, uHi - 0.5) : 0.0;
+  // the stream: packets falling down the front facet, two cells wide, above the pile; a packet slides smoothly,
+  // lighting each cell by how much of it the packet covers
   float stream = 0.0;
   bool front = abs(abs(f) - (uFront > 1.0 ? 4.0 : 0.0)) < 0.5 && (col == 0.0 || col == -1.0);
-  if (front && row < uLo - 0.5 && !(part && lit > 0.5)) for (int i = 0; i < 8; i++) if (row <= uPk[i].x && row > uPk[i].x - uPk[i].y) stream = 1.0;
-  if (!inRows) { lit = 0.0; stream = 0.0; }
+  if (front && inRows && row < uLo - 0.5) for (int i = 0; i < 8; i++) stream = max(stream, clamp(min(row + 1.0, uPk[i].x) - max(row, uPk[i].x - uPk[i].y), 0.0, 1.0));
   // level meter: deep at the base, bright at the surface, a slow scan rising through it
   float span = max(1.0, uHi - uLo);
   float t = clamp(uDrain > 0.5 ? (row - uLo) / span : (uHi - 1.0 - row) / span, 0.0, 1.0);
   float dir = uDrain > 0.5 ? 1.0 : -1.0;
-  float scan = pow(0.5 + 0.5 * sin(fr * dir * 0.4 - uT * 2.2), 8.0);
+  float scan = pow(0.5 + 0.5 * sin(row * dir * 0.4 - uT * 2.2), 8.0); // whole rows, never part of a cell
   float lv = mix(0.4, 0.7, t) + 0.35 * scan;
-  if (part || abs(row - (uDrain > 0.5 ? uHi - 1.0 : uLo)) < 0.5) { lv = 0.9; t = 1.0; }
+  if (abs(row - (uDrain > 0.5 ? uHi - 1.0 : uLo)) < 0.5) { lv = 0.9; t = 1.0; }
   // saturated violet at the base of the block, the role color at its surface (never washed to white)
   vec3 hue = mix(vec3(0.2, 0.07, 0.85), uColor, t);
   vec3 c = lit > 0.5 ? hue * (lv * cell + 0.12 * (1.0 - cell)) : uColor * 0.013 * cell;
-  if (stream > 0.5) c = uColor * (0.95 * cell + 0.15 * (1.0 - cell));
+  c = mix(c, uColor * (0.95 * cell + 0.15 * (1.0 - cell)), stream);
   gl_FragColor = vec4(vec3(0.004, 0.003, 0.009) + c * uGlow, 1.0);
 }
 `;
