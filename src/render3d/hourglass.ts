@@ -1,29 +1,28 @@
 /**
- * Throttler (round 37): the Hourglass Regulator, designed from the apex backwards. An hourglass is the
+ * Throttler (round 39): the Hourglass Regulator, designed from the apex backwards. An hourglass is the
  * universal "wait" symbol, which is what a rate limiter tells traffic. It is sealed: it isn't a pipe the
  * traffic runs through, it is the rate window the throttle counts against. Real rate limiters allow so much
- * per window and start a new window when it runs out; here the window runs down segment by segment, and when
- * the top is empty the whole hourglass turns over on its trunnions (the signature move: calm, heavy, inevitable) and a new window begins. The iris in the neck collar is what
- * lets traffic through at that pace. Throttling, it tightens and the steps come slower; Deadlock (Grind):
- * four hydraulic clamps squeeze the collar harder the longer hostiles stay, so each window stretches longer
- * and lets less through; the clamps release for the flip and re-engage after it.
+ * per window and start a new window when it runs out; here the window runs down row by row, and when the top
+ * is empty a geared drive turns the whole hourglass over on its trunnions (the signature move: calm, heavy,
+ * inevitable) and a new window begins. Throttling, the packets through the neck shorten and space out;
+ * Deadlock (Grind): four hydraulic clamps squeeze the collar harder the longer hostiles stay, so each window
+ * stretches longer and lets less through; the clamps release for the flip and re-engage after it.
  *
  * The glass is the payload, never the tower: faceted, straight-sided bulbs (the computer icon's hourglass,
  * not a flask) with a machined rib on every facet edge and heavy bolted end caps. The glass is a display
- * panel: a fine uniform grid of square cells on each facet, the lit block a level meter. The top block's surface
- * row clears in a sweep, packet by packet; each packet falls down the bottom bulb's front facet onto the pile.
+ * panel: a fine uniform grid of square cells on each facet, lit whole rows at a time as a level meter; packets
+ * fall down the bottom bulb's front facet onto the pile. During the flip the sand obeys gravity.
  *
  * Growth (the bright part, the upper bulb and the neck, climbs every tier):
- *   I   a small hourglass on trunnions in a two-stand cradle, on the light plinth; a plain collar, 9 blades
+ *   I   a small hourglass on thick trunnions in two bearing stands, a gear drive on the right, the light plinth
  *   II  full plinth; taller hourglass; four corner posts with status strips, joined by the crown arms and
- *       hub over the top; a toothed collar with a drive unit; braced stands
+ *       hub over the top; braced stands
  *   III taller again; the posts rise into masts whose lens heads cast the amplifier curtain (+25% in the field)
  *   IV  Deadlock: taller still; the four clamps on armored post sleeves; lit crown bands
  */
 import * as THREE from 'three';
 import { GEN, ROLE, at, box, cyl, joint, ring, strut } from './kit';
 import { Tower3D } from './core';
-import { Aperture } from './aperture';
 import { Ram, chamfered } from './blockouts';
 import { FALL_FS, FALL_VS, FIELD_FS, FIELD_VS } from './throttler';
 
@@ -46,7 +45,9 @@ export class ThrottlerHourglass extends Tower3D {
   readonly amplifies: boolean;
   private hg = new THREE.Group();
   private rot = 0;
-  private iris: Aperture;
+  private gear!: THREE.Group;
+  private pinion!: THREE.Group;
+  private gearRatio = 1;
   private hole: number;
   /** The window, as a display: each bulb's glass is a fine, uniform grid of square cells laid flat on each facet.
    *  The amount is counted in row widths (a narrow row near the neck holds less), so it sits like sand. */
@@ -117,10 +118,12 @@ export class ThrottlerHourglass extends Tower3D {
       joint(at(chamfered(0.09, 0.025, 0.02, GEN.gunmetal), x, y0, 0, r));
       at(box(0.05, h, 0.075, GEN.armor, 0.008), x, y0 + 0.02, 0, r);
       joint(at(box(0.004, h - 0.06, 0.004, this.litMat, 0.001), x, y0 + 0.04, 0.038, r));
-      // the bearing block and its lit race
+      // the bearing: a pillow block on the stand with a bolted cap, the axle running through it
       const b = at(new THREE.Group(), x, S.neck, 0, r);
-      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.06, 24).rotateZ(Math.PI / 2), GEN.trim), 0, 0, 0, b));
-      joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.004, 6, 24).rotateY(Math.PI / 2), this.collarMat), sx * 0.031, 0, 0, b));
+      joint(at(box(0.056, 0.05, 0.084, GEN.trim, 0.008), 0, -0.03, 0, b));
+      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.056, 28, 1, false, Math.PI / 2, Math.PI).rotateZ(Math.PI / 2), GEN.trim), 0, 0, 0, b));
+      for (const z of [-0.031, 0.031]) joint(at(cyl(0.006, 0.006, GEN.gunmetal, 8), 0, 0.02, z, b));
+      joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.003, 6, 24).rotateY(Math.PI / 2), this.collarMat), sx * 0.029, 0, 0, b)); // the seal round the axle
       if (T >= 2) { // a gusset bracing each stand to the plinth
         r.add(joint(strut(new THREE.Vector3(x - sx * 0.0, y0 + 0.02, 0.09), new THREE.Vector3(x, S.neck - 0.08, 0.035), 0.009, GEN.gunmetal)));
         r.add(joint(strut(new THREE.Vector3(x, y0 + 0.02, -0.09), new THREE.Vector3(x, S.neck - 0.08, -0.035), 0.009, GEN.gunmetal)));
@@ -130,29 +133,63 @@ export class ThrottlerHourglass extends Tower3D {
     /* ------------------------------------------------------- the hourglass */
     at(this.hg, 0, S.neck, 0, r);
     const hg = this.hg;
-    // the neck collar, with the real iris on top of it
+    // the neck collar: a heavy armored band the glass is seated in, with a sleeve where each bulb meets it
     at(cyl(S.colR, 0.05, GEN.armor, 40), 0, -0.025, 0, hg);
     joint(at(ring(S.colR + 0.001, 0.005, GEN.trim, 48), 0, 0.025, 0, hg));
     joint(at(ring(S.colR + 0.001, 0.005, GEN.trim, 48), 0, -0.025, 0, hg));
     joint(at(ring(S.colR + 0.002, 0.004, this.collarMat, 48), 0, 0, 0, hg));
-    if (T >= 2) { // a toothed drive ring and the drive unit that turns the iris
-      for (let i = 0; i < 36; i++) {
-        const a = (i / 36) * Math.PI * 2;
-        joint(at(box(0.006, 0.014, 0.008, GEN.trim, 0.001), Math.sin(a) * (S.colR + 0.003), 0.008, Math.cos(a) * (S.colR + 0.003), hg)).rotation.y = a;
+    for (const sy of [1, -1]) {
+      joint(at(cyl(NECK_R + 0.012, 0.012, GEN.trim, 32), 0, sy > 0 ? 0.024 : -0.036, 0, hg));
+      joint(at(ring(NECK_R + 0.012, 0.0025, this.collarMat, 32), 0, sy * 0.036, 0, hg));
+    }
+    // the trunnions: a thick faceted axle each side, a bolted hub on the collar with a lit index mark (so you can
+    // see it turn), running through the bearings; the right one carries the drive gear
+    const AX = 0.021, axEnd = S.standX + 0.034;
+    for (const sx of [-1, 1]) {
+      const len = axEnd - S.colR + 0.004;
+      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(AX, AX, len, 8).rotateZ(Math.PI / 2), GEN.gunmetal), sx * (S.colR - 0.004 + len / 2), 0, 0, hg));
+      const hub = at(new THREE.Group(), sx * (S.colR + 0.006), 0, 0, hg);
+      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.014, 28).rotateZ(Math.PI / 2), GEN.armor), 0, 0, 0, hub));
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.006, 6).rotateZ(Math.PI / 2), GEN.trim), sx * 0.009, Math.sin(a) * 0.028, Math.cos(a) * 0.028, hub));
       }
-      const du = at(new THREE.Group(), 0, 0, S.colR + 0.012, hg);
-      joint(at(box(0.05, 0.034, 0.03, GEN.armor, 0.005), 0, -0.012, 0.004, du));
-      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.036, 16).rotateX(Math.PI / 2), GEN.gunmetal), 0, 0.004, 0.03, du));
-      for (const z of [0.022, 0.032]) joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.0145, 0.0025, 6, 16), GEN.trim), 0, 0.004, z, du));
-      joint(at(box(0.026, 0.004, 0.003, this.collarMat, 0.001), 0, 0.006, 0.02, du));
+      joint(at(box(0.004, 0.014, 0.005, this.collarMat, 0.001), sx * 0.008, 0.021, 0, hub)); // index mark
+      if (sx < 0) { // the left axle ends in a bolted cap outside its bearing, with its own mark
+        const cap = at(new THREE.Group(), -(axEnd + 0.004), 0, 0, hg);
+        joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.01, 8).rotateZ(Math.PI / 2), GEN.armor), 0, 0, 0, cap));
+        joint(at(box(0.004, 0.012, 0.005, this.collarMat, 0.001), -0.006, 0.014, 0, cap));
+      }
     }
-    for (const sx of [-1, 1]) { // trunnion pins out to the bearings
-      const len = S.standX - S.colR - 0.03;
-      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, len, 16).rotateZ(Math.PI / 2), GEN.gunmetal), sx * (S.colR + len / 2), 0, 0, hg));
+    // the drive: a gearbox bolted to the right stand turns a pinion that meshes the big gear on the axle's end
+    const GR = 0.05 + 0.005 * (T - 1), PR = 0.018, gx = S.standX + 0.046;
+    this.gearRatio = GR / PR;
+    this.gear = at(new THREE.Group(), gx, S.neck, 0, r);
+    joint(at(new THREE.Mesh(new THREE.CylinderGeometry(GR - 0.006, GR - 0.006, 0.012, 32).rotateZ(Math.PI / 2), GEN.gunmetal), 0, 0, 0, this.gear));
+    joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.02, 16).rotateZ(Math.PI / 2), GEN.armor), 0.002, 0, 0, this.gear));
+    const nT = Math.round(GR * 520);
+    for (let i = 0; i < nT; i++) {
+      const a = (i / nT) * Math.PI * 2;
+      joint(at(box(0.012, 0.009, 0.006, GEN.trim, 0.001), 0, Math.sin(a) * (GR - 0.002), Math.cos(a) * (GR - 0.002), this.gear)).rotation.x = -a;
     }
+    for (let k = 0; k < 4; k++) { // spokes, so the turning reads
+      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+      joint(at(box(0.004, 0.006, GR - 0.03, GEN.trim, 0.001), 0.007, Math.sin(a) * (GR / 2 + 0.006), Math.cos(a) * (GR / 2 + 0.006), this.gear)).rotation.x = -a;
+    }
+    joint(at(box(0.004, 0.006, 0.016, this.collarMat, 0.001), 0.008, 0, GR - 0.02, this.gear)); // index mark
+    const py = S.neck - GR - PR + 0.002;
+    this.pinion = at(new THREE.Group(), gx, py, 0, r);
+    joint(at(new THREE.Mesh(new THREE.CylinderGeometry(PR - 0.004, PR - 0.004, 0.012, 16).rotateZ(Math.PI / 2), GEN.trim), 0, 0, 0, this.pinion));
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      joint(at(box(0.012, 0.007, 0.005, GEN.trim, 0.001), 0, Math.sin(a) * (PR - 0.002), Math.cos(a) * (PR - 0.002), this.pinion)).rotation.x = -a;
+    }
+    // the gearbox on the stand's outer face and the motor can behind the pinion
+    joint(at(box(0.03, 0.05, 0.06, GEN.armor, 0.006), S.standX + 0.025 + 0.015 - 0.016, py - 0.025, 0, r));
+    joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.05, 20).rotateZ(Math.PI / 2), GEN.gunmetalDark), gx + 0.034, py, 0, r));
+    for (const dx of [0.02, 0.034, 0.048]) joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.0225, 0.0022, 6, 20).rotateY(Math.PI / 2), GEN.trim), gx + dx, py, 0, r));
+    joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.004, 16).rotateZ(Math.PI / 2), this.collarMat), gx + 0.061, py, 0, r));
     this.hole = 0.03;
-    this.iris = new Aperture({ n: T === 1 ? 9 : 12, span: T === 1 ? 150 : 130, open: 0.04, closed: 0.005, ro: S.colR - 0.012, mat: new THREE.MeshStandardMaterial({ color: '#8a86a3', metalness: 0.45, roughness: 0.38 }) });
-    at(this.iris.group, 0, 0.026, 0, hg);
     // the bulbs: faceted, straight-sided glass (the computer icon's hourglass, not a flask), a machined rib on
     // every facet edge and a band at the shoulder, ending in heavy bolted caps
     const prof = (sgn: number): [number, number][] => ([[NECK_R, 0.03], [S.R, y1], [S.capR * 0.96, S.H]] as [number, number][]).map(([rr, yy]) => [rr, sgn * yy]);
@@ -163,8 +200,8 @@ export class ThrottlerHourglass extends Tower3D {
     const rAt = (y: number) => (y < y1 ? NECK_R + (S.R - NECK_R) * (y - 0.03) / (y1 - 0.03) : S.R + (S.capR * 0.96 - S.R) * (y - y1) / (S.H - y1));
     for (let k = 0; k < N; k++) this.rowW.push(rAt(0.03 + (k + 0.5) * CELL) / S.R);
     // whole rows from the cap, so at the flip nothing is half a row
-    this.total = this.rowW.slice(N - Math.round(N * 0.6)).reduce((x, c) => x + c, 0);
-    this.top = this.rowW.slice(0, Math.round(N * 0.45)).reduce((x, c) => x + c, 0); this.bot = this.total - this.top;
+    this.total = this.rowW.slice(N - Math.round(N * 0.85)).reduce((x, c) => x + c, 0);
+    this.top = this.rowW.slice(0, Math.round(N * 0.62)).reduce((x, c) => x + c, 0); this.bot = this.total - this.top;
     const mkDisp = (): DispU => ({ uCS: { value: CELL }, uN: { value: N }, uLo: { value: 0 }, uHi: { value: 0 }, uDrain: { value: 0 }, uFront: { value: 0 }, uT: { value: 0 }, uPk: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-100, 0)) }, uGlow: { value: 1 }, uColor: { value: COL.clone() } });
     this.disp = { a: mkDisp(), b: mkDisp() };
     for (const sgn of [1, -1]) {
@@ -173,7 +210,7 @@ export class ThrottlerHourglass extends Tower3D {
       const dm = new THREE.ShaderMaterial({ uniforms: sgn > 0 ? this.disp.a : this.disp.b, vertexShader: DISP_VS, fragmentShader: DISP_FS });
       hg.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 8).rotateY(Math.PI / 8), dm)); // a facet faces front
       for (let k = 0; k < 8; k++) { // a rib on each facet edge, two of them lit
-        const a = ((k + 0.5) / 8) * Math.PI * 2, lit = k % 4 === 1; // two lit ribs, toward the sides
+        const a = ((k + 0.5) / 8) * Math.PI * 2, lit = false;
         const v = p.map(([rr, yy]) => new THREE.Vector3(Math.sin(a) * (rr + 0.003), yy, Math.cos(a) * (rr + 0.003)));
         for (let i = 1; i < v.length; i++) hg.add(joint(strut(v[i - 1], v[i], lit ? 0.0035 : 0.0045, lit ? this.litMat : GEN.trim)));
       }
@@ -290,10 +327,9 @@ export class ThrottlerHourglass extends Tower3D {
     if (this.tier === 4) this.grind = near ? Math.min(1, this.grind + dt * 0.18) : Math.max(0, this.grind - dt * 0.5);
     const g = this.grind;
 
-    // the iris: rests open; throttling it tightens; grinding (Deadlock) it squeezes on toward a pinhole, never shut
+    // the throttle: open at rest; throttling it tightens; grinding (Deadlock) on toward a pinhole, never shut
     const wantHole = near ? 0.02 - (this.tier - 1) * 0.002 - 0.009 * g : 0.032;
     this.hole += (wantHole - this.hole) * Math.min(1, dt * 1.6);
-    this.iris.setHole(this.hole);
     const open = Math.max(0, this.hole / 0.04);
 
     // the window runs down: packets leave the draining block's surface row (it goes dark as a whole once it's
@@ -331,6 +367,9 @@ export class ThrottlerHourglass extends Tower3D {
       } else if (this.state === 'engage' && this.st > 0.5) { this.state = 'run'; this.st = 0; }
     }
     if (this.state === 'run') this.srcAtRun = this.src;
+    // the drive turns the hourglass: the gear rides the axle, the pinion counter-turns faster
+    this.gear.rotation.x = this.hg.rotation.x;
+    this.pinion.rotation.x = -this.hg.rotation.x * this.gearRatio;
     // gravity on the sand: how far the cap is above the neck along the bulb's axis (sin of the tilt past level);
     // past the angle of repose the block slides toward the neck and lands there
     if (this.fall > 0) {
