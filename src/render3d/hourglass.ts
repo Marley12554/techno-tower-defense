@@ -1,5 +1,5 @@
 /**
- * Throttler (round 39): the Hourglass Regulator, designed from the apex backwards. An hourglass is the
+ * Throttler (round 41): the Hourglass Regulator, designed from the apex backwards. An hourglass is the
  * universal "wait" symbol, which is what a rate limiter tells traffic. It is sealed: it isn't a pipe the
  * traffic runs through, it is the rate window the throttle counts against. Real rate limiters allow so much
  * per window and start a new window when it runs out; here the window runs down row by row, and when the top
@@ -13,17 +13,19 @@
  * panel: a fine uniform grid of square cells on each facet, lit whole rows at a time as a level meter; packets
  * fall down the bottom bulb's front facet onto the pile. During the flip the sand obeys gravity.
  *
- * Growth (the bright part, the upper bulb and the neck, climbs every tier):
- *   I   a small hourglass on thick trunnions in two bearing stands, a gear drive on the right, the light plinth
- *   II  full plinth; taller hourglass; four corner posts with status strips, joined by the crown arms and
- *       hub over the top; braced stands
- *   III taller again; the posts rise into masts whose lens heads cast the amplifier curtain (+25% in the field)
- *   IV  Deadlock: taller still; the four clamps on armored post sleeves; lit crown bands
+ * Growth (round 41: the hourglass itself matures, from plain and friendly to ribbed, armored and menacing; the
+ * stands only carry it, and every tier changes the glass's own outline):
+ *   I   a chubby, plain glass: smooth faceted bulbs, bolted caps, a thin collar; light plinth
+ *   II  the neck becomes a solid waist block (the metering chamber, a lit window), and armored fins stand out from
+ *       the four side facet edges, so the outline goes bulb, block, bulb with ridged sides
+ *   III fins on all eight edges, and both caps become tall tapered emitter tips whose fan lenses cast the
+ *       amplifier curtain from whichever end is on top
+ *   IV  Deadlock: deep buttress fins with lit edges climbing into taller armored tips, and a vault ring round the
+ *       waist, wider than the glass, whose deadbolts drive in and turn it down like a dial as it grinds
  */
 import * as THREE from 'three';
 import { GEN, ROLE, at, box, cyl, joint, prism, ring, strut } from './kit';
 import { Tower3D } from './core';
-import { Ram } from './blockouts';
 import { FALL_FS, FALL_VS, FIELD_FS, FIELD_VS } from './throttler';
 
 const D = Math.PI / 180;
@@ -34,14 +36,21 @@ const oct = (w: number, h: number, mat: THREE.Material) => prism(8, w / 2 / Math
 /** A flat octagonal ring (circumradius r) whose corners line up with the glass's facet edges. */
 const ring8 = (r: number, tube: number, mat: THREE.Material) => { const m = ring(r, tube, mat, 8); m.rotation.y = Math.PI / 8; return m; };
 const ease = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
-/** Per tier: bulb half-height, bulb radius, cap radius, neck height, collar radius, trunnion stand x, post top. */
+/**
+ * Per tier, the hourglass itself matures (user, round 41): from a plain, friendly glass at I to a ribbed, armored,
+ * menacing one at IV. Every tier changes the hourglass's own outline; the stands only carry it.
+ *   H     bulb half-height (center to the cap face)      R      bulb radius at the shoulder (facet corners)
+ *   Y0    where the bulbs start (half the neck or waist) capR   radius where a bulb meets its cap/head
+ *   fin   how far the facet-edge ribs stand out (0: none) fins   which facet edges carry them
+ *   head  height of the end cap / emitter head           ring   Deadlock's vault ring radius (0: none)
+ */
 const SPEC = {
-  1: { H: 0.15, R: 0.085, capR: 0.075, neck: 0.31, colR: 0.066, standX: 0.15, post: 0 },
-  2: { H: 0.16, R: 0.088, capR: 0.078, neck: 0.395, colR: 0.07, standX: 0.165, post: 0 },
-  3: { H: 0.16, R: 0.088, capR: 0.078, neck: 0.395, colR: 0.07, standX: 0.165, post: 0 },
-  4: { H: 0.16, R: 0.088, capR: 0.078, neck: 0.395, colR: 0.07, standX: 0.165, post: 0 },
+  1: { H: 0.18, R: 0.15, Y0: 0.03, capR: 0.135, fin: 0, fins: [] as number[], head: 0.041, ring: 0 },
+  2: { H: 0.24, R: 0.15, Y0: 0.065, capR: 0.135, fin: 0.04, fins: [1, 2, 5, 6], head: 0.041, ring: 0 },
+  3: { H: 0.24, R: 0.15, Y0: 0.065, capR: 0.135, fin: 0.046, fins: [0, 1, 2, 3, 4, 5, 6, 7], head: 0.12, ring: 0 },
+  4: { H: 0.24, R: 0.15, Y0: 0.065, capR: 0.135, fin: 0.058, fins: [0, 1, 2, 3, 4, 5, 6, 7], head: 0.15, ring: 0.215 },
 } as const;
-const NECK_R = 0.026, CAP_T = 0.035, FRAME_T = 0.017, FRAME_OUT = 0.04; // neck opening, end cap thickness, frame plate thickness and overhang
+const NECK_R = 0.03, CAP_T = 0.035, WAIST_R = 0.108; // neck opening, end cap thickness, waist block radius (II on)
 /** Display cell size; a stream packet's interval and fall speed (rows/s); an idle window's length (s); gravity on the sand after a flip (rows/s²). */
 const CELL = 0.0065, PK_DT = 0.16, PK_SPEED = 25, WINDOW = 13, FALL_G = 260;
 
@@ -79,11 +88,13 @@ export class ThrottlerHourglass extends Tower3D {
   private grind = 0;
   private meter = 0;
   private breath = Math.random() * 6;
-  /** Deadlock's press: two rams on the arch's beam drive a crosshead down onto the hourglass's top plate. */
-  private press: { rams: { ram: Ram; anchor: THREE.Vector3 }[]; head: THREE.Group; down: number; up: number; crossT: number } | null = null;
-  private pressU = 0;
-  private lenses: THREE.Object3D[] = [];
-  private falls: { u: Record<string, { value: unknown }>; lens: THREE.Object3D }[] = [];
+  /** Deadlock's vault ring round the waist: its deadbolts drive inward as it grinds and pull back for the flip. */
+  private vault: { ring: THREE.Group; bolts: { m: THREE.Object3D; a: number }[] } | null = null;
+  private vaultU = 0;
+  private tierRing = 0;
+  /** The emitter heads' lenses (III on), one set per end; whichever end is on top casts the curtain. */
+  private lenses: { a: THREE.Object3D[]; b: THREE.Object3D[] } = { a: [], b: [] };
+  private falls: { u: Record<string, { value: unknown }>; k: number }[] = [];
   private field: THREE.Mesh;
   private fieldU = { uT: { value: 0 }, uOpacity: { value: 0.035 }, uColor: { value: COL.clone() } };
   private drift = 0;
@@ -92,7 +103,13 @@ export class ThrottlerHourglass extends Tower3D {
 
   constructor(readonly tier: 1 | 2 | 3 | 4) {
     super();
-    const T = tier, S = SPEC[T], r = this.root;
+    const T = tier, P = SPEC[T], r = this.root;
+    // the glass's full reach when it turns over (it must clear the plinth) and its reach along the axles
+    const finR = P.R + P.fin, headR = T === 4 ? P.R + 0.03 : T === 3 ? P.R + 0.018 : P.capR;
+    const sweepR = Math.max(Math.hypot(P.H + P.head, Math.max(finR, headR)), P.ring + 0.05);
+    const xReach = Math.cos(Math.PI / 8) * Math.max(finR, headR, P.ring + 0.05);
+    const y0p = T === 1 ? 0.085 : 0.115;
+    const S = { ...P, neck: y0p + sweepR + 0.02, standX: xReach + 0.05, colR: T === 1 ? 0.085 : WAIST_R };
     this.amplifies = T >= 3;
     const inlay = this.addGlow(COL, 0.4, 1.3);
     this.litMat = this.addGlow(COL, 0.45, 1.8);
@@ -138,22 +155,32 @@ export class ThrottlerHourglass extends Tower3D {
     /* ------------------------------------------------------- the hourglass */
     at(this.hg, 0, S.neck, 0, r);
     const hg = this.hg;
-    // the neck collar: a heavy armored band the glass is seated in, with a sleeve where each bulb meets it
-    at(prism(8, S.colR, 0.05, GEN.armor), 0, -0.025, 0, hg);
-    joint(at(ring8(S.colR + 0.001, 0.005, GEN.trim), 0, 0.025, 0, hg));
-    joint(at(ring8(S.colR + 0.001, 0.005, GEN.trim), 0, -0.025, 0, hg));
-    joint(at(ring8(S.colR + 0.002, 0.004, this.collarMat), 0, 0, 0, hg));
-    for (const sy of [1, -1]) {
-      joint(at(prism(8, NECK_R + 0.012, 0.012, GEN.trim), 0, sy > 0 ? 0.024 : -0.036, 0, hg));
-      joint(at(ring8(NECK_R + 0.012, 0.0025, this.collarMat), 0, sy * 0.036, 0, hg));
+    // the neck: at I a plain collar; from II a solid waist block, the metering chamber, a third of the glass's
+    // height, with a lit window where the packets pass; Deadlock's vault ring locks round it
+    const W = S.Y0;
+    if (T === 1) {
+      at(prism(8, S.colR, 0.05, GEN.armor), 0, -0.025, 0, hg);
+      for (const sy of [1, -1]) joint(at(ring8(S.colR + 0.001, 0.005, GEN.trim), 0, sy * 0.025, 0, hg));
+      joint(at(ring8(S.colR + 0.002, 0.004, this.collarMat), 0, 0, 0, hg));
+    } else {
+      at(prism(8, WAIST_R, 2 * W, GEN.armor), 0, -W, 0, hg);
+      for (const sy of [1, -1]) {
+        joint(at(prism(8, WAIST_R + 0.008, 0.014, GEN.gunmetal), 0, sy > 0 ? W - 0.014 : -W, 0, hg));
+        joint(at(ring8(WAIST_R + 0.009, 0.004, GEN.trim), 0, sy * (W - 0.007), 0, hg));
+      }
+      // the metering window, front and back (the stream falls past it)
+      const ap = WAIST_R * Math.cos(Math.PI / 8);
+      for (const sz of [1, -1]) joint(at(box(0.034, 2 * W - 0.04, 0.004, this.collarMat, 0.001), 0, -W + 0.02, sz * (ap + 0.001), hg));
     }
+    for (const sy of [1, -1]) joint(at(prism(8, NECK_R + 0.014, 0.012, GEN.trim), 0, sy > 0 ? W - 0.006 : -W - 0.006, 0, hg));
+    const xCore = T === 4 ? S.ring * Math.cos(Math.PI / 8) : S.colR * Math.cos(Math.PI / 8);
     // the trunnions: a thick faceted axle each side, a bolted hub on the collar with a lit index mark (so you can
     // see it turn), running through the bearings; the right one carries the drive gear
     const AX = 0.021, axEnd = S.standX + 0.034;
     for (const sx of [-1, 1]) {
-      const len = axEnd - S.colR + 0.004;
-      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(AX, AX, len, 8).rotateZ(Math.PI / 2), GEN.gunmetal), sx * (S.colR - 0.004 + len / 2), 0, 0, hg));
-      const hub = at(new THREE.Group(), sx * (S.colR + 0.006), 0, 0, hg);
+      const len = axEnd - xCore + 0.004;
+      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(AX, AX, len, 8).rotateZ(Math.PI / 2), GEN.gunmetal), sx * (xCore - 0.004 + len / 2), 0, 0, hg));
+      const hub = at(new THREE.Group(), sx * (xCore + 0.006), 0, 0, hg);
       joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.014, 8).rotateY(Math.PI / 8).rotateZ(Math.PI / 2), GEN.armor), 0, 0, 0, hub));
       for (let k = 0; k < 6; k++) {
         const a = (k / 6) * Math.PI * 2;
@@ -195,128 +222,113 @@ export class ThrottlerHourglass extends Tower3D {
     for (const dx of [0.02, 0.034, 0.048]) joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.0225, 0.0022, 6, 20).rotateY(Math.PI / 2), GEN.trim), gx + dx, py, 0, r));
     joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.004, 16).rotateZ(Math.PI / 2), this.collarMat), gx + 0.061, py, 0, r));
     this.hole = 0.03;
-    // the bulbs: faceted, straight-sided glass (the computer icon's hourglass, not a flask), a machined rib on
-    // every facet edge and a band at the shoulder, ending in heavy bolted caps
-    const prof = (sgn: number): [number, number][] => ([[NECK_R, 0.03], [S.R, y1], [S.capR * 0.96, S.H]] as [number, number][]).map(([rr, yy]) => [rr, sgn * yy]);
-    // the glass is the display: a uniform grid of square cells (the same size on every tier, so taller glass is
-    // simply more rows), lit from the shader
-    const y1 = S.H * 0.72;
-    const N = (this.N = Math.floor((S.H - 0.03) / CELL));
-    const rAt = (y: number) => (y < y1 ? NECK_R + (S.R - NECK_R) * (y - 0.03) / (y1 - 0.03) : S.R + (S.capR * 0.96 - S.R) * (y - y1) / (S.H - y1));
-    for (let k = 0; k < N; k++) this.rowW.push(rAt(0.03 + (k + 0.5) * CELL) / S.R);
+    // the bulbs: faceted, straight-sided glass (the computer icon's hourglass, not a flask), and the glass is the
+    // display: a uniform grid of square cells, lit from the shader
+    const y1 = S.Y0 + (S.H - S.Y0) * 0.7;
+    const prof = (sgn: number): [number, number][] => ([[NECK_R, S.Y0], [S.R, y1], [S.capR * 0.96, S.H]] as [number, number][]).map(([rr, yy]) => [rr, sgn * yy]);
+    const N = (this.N = Math.floor((S.H - S.Y0) / CELL));
+    const rAt = (y: number) => (y < y1 ? NECK_R + (S.R - NECK_R) * (y - S.Y0) / (y1 - S.Y0) : S.R + (S.capR * 0.96 - S.R) * (y - y1) / (S.H - y1));
+    for (let k = 0; k < N; k++) this.rowW.push(rAt(S.Y0 + (k + 0.5) * CELL) / S.R);
     // whole rows from the cap, so at the flip nothing is half a row
     this.total = this.rowW.slice(N - Math.round(N * 0.85)).reduce((x, c) => x + c, 0);
     this.top = this.rowW.slice(0, Math.round(N * 0.62)).reduce((x, c) => x + c, 0); this.bot = this.total - this.top;
-    const mkDisp = (): DispU => ({ uCS: { value: CELL }, uN: { value: N }, uLo: { value: 0 }, uHi: { value: 0 }, uDrain: { value: 0 }, uFront: { value: 0 }, uT: { value: 0 }, uPk: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-100, 0)) }, uGlow: { value: 1 }, uColor: { value: COL.clone() } });
+    const mkDisp = (): DispU => ({ uCS: { value: CELL }, uY0: { value: S.Y0 }, uN: { value: N }, uLo: { value: 0 }, uHi: { value: 0 }, uDrain: { value: 0 }, uFront: { value: 0 }, uT: { value: 0 }, uPk: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-100, 0)) }, uGlow: { value: 1 }, uColor: { value: COL.clone() } });
     this.disp = { a: mkDisp(), b: mkDisp() };
+    const finMat = T === 4 ? GEN.gunmetalDark : GEN.armor;
     for (const sgn of [1, -1]) {
       const p = prof(sgn);
       const pts = (sgn > 0 ? p : [...p].reverse()).map(([rr, yy]) => new THREE.Vector2(rr, yy));
       const dm = new THREE.ShaderMaterial({ uniforms: sgn > 0 ? this.disp.a : this.disp.b, vertexShader: DISP_VS, fragmentShader: DISP_FS });
       hg.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 8).rotateY(Math.PI / 8), dm)); // a facet faces front
-      for (let k = 0; k < 8; k++) { // a rib on each facet edge, two of them lit
-        const a = ((k + 0.5) / 8) * Math.PI * 2, lit = false;
+      for (let k = 0; k < 8; k++) { // a slim machined rib on every facet edge
+        const a = ((k + 0.5) / 8) * Math.PI * 2;
         const v = p.map(([rr, yy]) => new THREE.Vector3(Math.sin(a) * (rr + 0.003), yy, Math.cos(a) * (rr + 0.003)));
-        for (let i = 1; i < v.length; i++) hg.add(joint(strut(v[i - 1], v[i], lit ? 0.0035 : 0.0045, lit ? this.litMat : GEN.trim)));
+        for (let i = 1; i < v.length; i++) hg.add(joint(strut(v[i - 1], v[i], 0.0045, GEN.trim)));
+      }
+      // Mk II on, the glass is ribbed: armored fins stand out from its facet edges (II has four on the side edges,
+      // where they change the outline, III has all eight, Deadlock's are deep buttresses with lit edges), so its outline goes from
+      // smooth slopes to a ridged, stepped silhouette
+      for (const k of S.fins) {
+        const a = ((k + 0.5) / 8) * Math.PI * 2;
+        const fin = this.fin(p, S.fin, T === 4 ? 0.016 : 0.012, finMat, T >= 3 && (T === 4 || k === 0 || k === 7));
+        fin.rotation.y = a - Math.PI / 2;
+        hg.add(fin);
       }
       joint(at(ring8(S.R + 0.006, 0.004, GEN.trim), 0, sgn * y1, 0, hg)); // the shoulder band, on the facet edges
-      // the end cap: a heavy bolted disc with an inlet ring 
+      // the end: a bolted cap at I-II; from III a stepped octagonal emitter head whose four fan lenses cast the
+      // amplifier curtain when that end is on top; Deadlock's heads are taller and armored
       const cy = sgn * S.H;
-      at(prism(8, S.capR, CAP_T, GEN.armor), 0, sgn > 0 ? cy : cy - CAP_T, 0, hg);
-      // Mk II on, the hourglass gets its frame: a heavy octagonal plate over each cap, and the cap's lit inlet
-      // ring and bolts move out onto it
-      const face = sgn > 0 ? cy + CAP_T + (T >= 2 ? FRAME_T : 0) : cy - CAP_T - (T >= 2 ? FRAME_T : 0);
-      const boltR = T >= 2 ? S.R + 0.012 : S.capR * 0.78;
-      if (T >= 2) {
-        const plate = at(new THREE.Mesh(new THREE.CylinderGeometry(S.R + FRAME_OUT, S.R + FRAME_OUT, FRAME_T, 8).rotateY(Math.PI / 8), GEN.gunmetal), 0, sgn * (S.H + CAP_T + FRAME_T / 2), 0, hg);
-        joint(plate);
-        joint(at(new THREE.Mesh(new THREE.CylinderGeometry(S.R + FRAME_OUT + 0.003, S.R + FRAME_OUT + 0.003, 0.006, 8).rotateY(Math.PI / 8), GEN.trim), 0, sgn * (S.H + CAP_T + FRAME_T * 0.5), 0, hg));
+      joint(at(prism(8, S.capR * 0.98, 0.01, GEN.gunmetal), 0, sgn > 0 ? cy - 0.01 : cy, 0, hg)); // where the bulb seats
+      if (T <= 2) {
+        at(prism(8, S.capR, CAP_T, GEN.armor), 0, sgn > 0 ? cy : cy - CAP_T, 0, hg);
+        const face = cy + sgn * CAP_T;
+        joint(at(ring8(S.capR * 0.97, 0.005, GEN.trim), 0, face, 0, hg));
+        joint(at(ring8(S.capR * 0.45, 0.004, this.litMat), 0, face + sgn * 0.001, 0, hg));
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          joint(at(cyl(0.007, 0.006, GEN.trim, 8), Math.sin(a) * S.capR * 0.78, sgn > 0 ? face : face - 0.006, Math.cos(a) * S.capR * 0.78, hg));
+        }
+      } else {
+        // a short collar, then a tall tapering octagonal emitter tip (barely wider than the glass where it meets
+        // it, rising to a narrow point) with the fan lenses on its sloped faces: a nozzle, never a lid or a brim
+        const hc = 0.022, hs = S.head - hc, r1 = headR, r2 = T === 4 ? 0.05 : 0.06;
+        at(prism(8, r1, hc, finMat), 0, sgn > 0 ? cy : cy - hc, 0, hg);
+        joint(at(ring8(r1 + 0.002, 0.005, GEN.trim), 0, cy + sgn * hc, 0, hg));
+        const fr = new THREE.CylinderGeometry(sgn > 0 ? r2 : r1, sgn > 0 ? r1 : r2, hs, 8).rotateY(Math.PI / 8);
+        fr.translate(0, hs / 2, 0);
+        at(new THREE.Mesh(fr, GEN.armor), 0, sgn > 0 ? cy + hc : cy - S.head, 0, hg);
+        joint(at(ring8(r2 * 0.6, 0.005, T === 4 ? this.collarMat : this.litMat), 0, cy + sgn * (S.head + 0.001), 0, hg));
+        const slope = Math.atan2(r1 - r2, hs);
+        for (let k = 0; k < 4; k++) { // the fan lenses on the diagonal faces, looking out and back down the glass
+          const a = 45 * D + k * 90 * D, ap = ((r1 + r2) / 2) * Math.cos(Math.PI / 8);
+          const em = at(new THREE.Group(), Math.sin(a) * ap, cy + sgn * (hc + hs * 0.5), Math.cos(a) * ap, hg);
+          em.rotation.y = a;
+          const tilt = at(new THREE.Group(), 0, 0, 0, em); tilt.rotation.x = sgn * slope;
+          joint(at(box(0.05, 0.026, 0.016, GEN.trim, 0.004), 0, -0.013, 0, tilt));
+          joint(at(box(0.038, 0.006, 0.003, this.collarMat, 0.001), 0, -0.003, 0.0095, tilt));
+          (sgn > 0 ? this.lenses.a : this.lenses.b).push(at(new THREE.Object3D(), 0, 0, 0.02, tilt));
+        }
+        const h1 = hc;
+        if (T === 4) for (let k = 0; k < 8; k++) { // the head's buttresses carry the fins up its sides
+          const a = ((k + 0.5) / 8) * Math.PI * 2, rr = r1;
+          joint(at(box(0.016, h1, S.fin * 0.8, finMat, 0.003), Math.sin(a) * (rr + S.fin * 0.3), sgn > 0 ? cy : cy - h1, Math.cos(a) * (rr + S.fin * 0.3), hg)).rotation.y = a;
+        }
       }
-      joint(at(ring8((T >= 2 ? S.R + FRAME_OUT : S.capR) * 0.97, 0.005, GEN.trim), 0, face, 0, hg));
-      joint(at(ring8(S.capR * 0.45, 0.004, this.litMat), 0, face + sgn * 0.001, 0, hg));
+    }
+
+    /* ------------------------------ Deadlock: the vault ring and its deadbolts */
+    // a heavy octagonal ring locked round the waist, wider than the glass, with eight deadbolts; Grind: the longer
+    // hostiles stay the further the bolts drive in and the ring turns down like a vault dial; it lets go for the flip
+    if (T === 4) {
+      const ringG = at(new THREE.Group(), 0, 0, 0, hg);
+      joint(at(prism(8, S.ring, 0.06, GEN.gunmetalDark), 0, -0.03, 0, ringG)); // locked round the waist block
+      for (const sy of [1, -1]) joint(at(ring8(S.ring + 0.002, 0.005, GEN.trim), 0, sy * 0.03, 0, ringG));
+      joint(at(ring8(S.ring + 0.003, 0.004, this.collarMat), 0, 0, 0, ringG));
+      const bolts: { m: THREE.Object3D; a: number }[] = [];
       for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
-        joint(at(cyl(0.007, 0.006, GEN.trim, 8), Math.sin(a) * boltR, sgn > 0 ? face : face - 0.006, Math.cos(a) * boltR, hg));
+        if (k === 2 || k === 6) continue; // the axles pass through here
+        const a = ((k + 0.5) / 8) * Math.PI * 2 - Math.PI / 8; // on the ring's flats
+        const bolt = at(new THREE.Group(), 0, 0, 0, ringG); bolt.rotation.y = a;
+        const m = at(new THREE.Group(), 0, 0, 0, bolt);
+        joint(at(box(0.034, 0.034, 0.07, GEN.armor, 0.005), 0, -0.017, 0, m));
+        joint(at(box(0.024, 0.004, 0.004, this.collarMat, 0.001), 0, 0.017, 0.03, m));
+        bolts.push({ m, a });
       }
-      joint(at(prism(8, S.capR * 0.98, 0.01, GEN.gunmetal), 0, sgn > 0 ? cy - 0.01 : cy, 0, hg)); // where the bulb seats in the cap
-    }
-
-    /* ----------------------------- Mk II on: the hourglass's own frame (pillars) */
-    // four armored pillars join the plates, in pairs either side of each axle (clear of the front display and of
-    // the trunnions); they turn over with the glass
-    if (T >= 2) {
-      const pr = S.R + 0.025, top = S.H + CAP_T;
-      for (const deg of [67.5, 112.5, 247.5, 292.5]) {
-        const a = deg * D, x = Math.sin(a) * pr, z = Math.cos(a) * pr;
-        const col = at(new THREE.Mesh(new THREE.CylinderGeometry(0.0125, 0.0125, top * 2, 8).rotateY(Math.PI / 8), GEN.armor), x, 0, z, hg);
-        joint(col);
-        for (const y of [-top + 0.012, -S.H * 0.45, 0, S.H * 0.45, top - 0.012]) joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0155, 0.008, 8).rotateY(Math.PI / 8), GEN.trim), x, y, z, hg));
-      }
-    }
-
-    /* ------------------------- Mk III on: the arch, its beam and the emitter crown */
-    // the bearing stands rise into an arch over the glass (clear of its flip); the display's energy is picked up
-    // at the bearings and climbs lit conduits up the legs and along the beam to an octagonal emitter crown, whose
-    // four fan lenses cast the amplifier curtain (+25% in the field). Deadlock raises the beam to make room for
-    // its press.
-    if (T >= 3) {
-      const sweepTop = S.neck + Math.hypot(S.H + CAP_T + FRAME_T, S.R + FRAME_OUT);
-      const CROSS_T = T === 4 ? 0.048 : 0.035, PAD_T = 0.016, RAM_MIN = 0.075;
-      const crossUp = sweepTop + PAD_T + 0.01;
-      const beamBot = T === 4 ? crossUp + CROSS_T + RAM_MIN : sweepTop + 0.025, BEAM_H = T === 4 ? 0.085 : 0.06, beamTop = beamBot + BEAM_H;
-      const legX = S.standX, legBot = S.neck + 0.036, LW = T === 4 ? 0.072 : 0.06, LD = T === 4 ? 0.095 : 0.08;
-      for (const sx of [-1, 1]) {
-        at(box(LW, beamBot - legBot + 0.01, LD, GEN.armor, 0.008), sx * legX, legBot, 0, r);
-        joint(at(box(0.006, beamBot - legBot - 0.02, 0.004, this.litMat, 0.001), sx * legX, legBot + 0.01, LD / 2 + 0.002, r)); // conduit
-        // gussets from each leg into the beam
-        r.add(joint(strut(new THREE.Vector3(sx * (legX - LW / 2), beamBot - 0.08, 0), new THREE.Vector3(sx * (legX - LW / 2 - 0.07), beamBot, 0), 0.011, GEN.gunmetal)));
-        if (T === 4) // guide rails on the legs' inner faces for the crosshead's shoes
-          for (const z of [-0.025, 0.025]) joint(at(box(0.006, beamBot - crossUp + 0.02, 0.008, GEN.trim, 0.001), sx * (legX - LW / 2 - 0.003), crossUp - 0.04, z, r));
-      }
-      const beamW = 2 * legX + LW + 0.02;
-      at(box(beamW, BEAM_H, T === 4 ? 0.11 : 0.09, GEN.armor, 0.01), 0, beamBot, 0, r);
-      joint(at(box(beamW + 0.004, 0.008, T === 4 ? 0.114 : 0.094, GEN.trim, 0.002), 0, beamBot + BEAM_H - 0.014, 0, r));
-      joint(at(box(2 * legX, 0.005, 0.004, this.litMat, 0.001), 0, beamBot + 0.022, T === 4 ? 0.057 : 0.047, r)); // conduit along the beam
-      // the emitter crown and its four fan lenses (out and down, on the diagonals)
-      at(prism(8, 0.07, 0.045, GEN.gunmetal), 0, beamTop, 0, r);
-      joint(at(ring8(0.071, 0.004, GEN.trim), 0, beamTop + 0.045, 0, r));
-      joint(at(ring8(0.045, 0.004, T === 4 ? this.collarMat : this.litMat), 0, beamTop + 0.046, 0, r));
-      for (let k = 0; k < 4; k++) {
-        const a = 45 * D + k * 90 * D;
-        const head = at(new THREE.Group(), Math.sin(a) * 0.066, beamTop + 0.022, Math.cos(a) * 0.066, r); head.rotation.y = a;
-        joint(at(box(0.05, 0.03, 0.03, GEN.armor, 0.006), 0, -0.015, 0.006, head));
-        const em = at(new THREE.Group(), 0, 0, 0.024, head); em.rotation.x = 0.55;
-        joint(at(box(0.042, 0.014, 0.01, GEN.trim, 0.003), 0, -0.007, 0, em));
-        joint(at(box(0.032, 0.004, 0.003, this.collarMat, 0.001), 0, -0.002, 0.0055, em));
-        this.lenses.push(at(new THREE.Object3D(), 0, 0, 0.01, em));
-      }
-      if (T === 4) { // Deadlock's press: rams on the beam, a crosshead on guide shoes, an octagonal pressure pad
-        const head = at(new THREE.Group(), 0, crossUp, 0, r);
-        const cw = 2 * (legX - LW / 2) - 0.014;
-        joint(at(box(cw, CROSS_T, 0.085, GEN.gunmetal, 0.006), 0, 0, 0, head));
-        joint(at(box(cw * 0.6, 0.006, 0.004, this.collarMat, 0.001), 0, CROSS_T * 0.5, 0.0435, head));
-        for (const sx of [-1, 1]) joint(at(box(0.012, CROSS_T + 0.01, 0.078, GEN.trim, 0.003), sx * (cw / 2 + 0.001), -0.005, 0, head)); // shoes
-        joint(at(prism(8, 0.075, PAD_T, GEN.armor), 0, -PAD_T, 0, head));
-        joint(at(ring8(0.076, 0.003, this.collarMat), 0, -PAD_T * 0.5, 0, head));
-        const rams = [-1, 1].map((sx) => ({ ram: new Ram(r, 0.065, 0.03), anchor: new THREE.Vector3(sx * 0.072, beamBot, 0) }));
-        for (const sx of [-1, 1]) joint(at(box(0.07, 0.014, 0.07, GEN.trim, 0.003), sx * 0.072, beamBot - 0.014, 0, r)); // ram mounts
-        const plateTop = S.neck + S.H + CAP_T + FRAME_T;
-        this.press = { rams, head, down: plateTop + PAD_T + 0.007, up: crossUp, crossT: CROSS_T };
-      }
+      this.vault = { ring: ringG, bolts }; this.tierRing = S.ring;
     }
 
     /* -------------------------------------- the amplifier curtains (Mk III on) */
-    if (this.lenses.length) {
+    if (this.lenses.a.length) {
       const geo = new THREE.BufferGeometry();
       const NU = 26, NV = 18, pos: number[] = [], idx: number[] = [];
       for (let i = 0; i <= NU; i++) for (let j = 0; j <= NV; j++) pos.push(i / NU, (j / NV) * 2 - 1, 0);
       for (let i = 0; i < NU; i++) for (let j = 0; j < NV; j++) { const a = i * (NV + 1) + j, c = a + NV + 1; idx.push(a, c, a + 1, a + 1, c, c + 1); }
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
-      this.lenses.forEach((lens, k) => {
+      this.lenses.a.forEach((_, k) => {
         const u = { uEm: { value: new THREE.Vector3() }, uR: { value: this.range * 0.98 }, uA: { value: 45 * D + k * 90 * D }, uSpan: { value: 60 * D }, uT: { value: Math.random() * 5 }, uOpacity: { value: 0.03 }, uColor: { value: COL.clone().multiplyScalar(1.2) } };
         const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: u, vertexShader: FALL_VS, fragmentShader: FALL_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
         m.frustumCulled = false; m.renderOrder = 2; r.add(m);
-        this.falls.push({ u, lens });
+        this.falls.push({ u, k });
       });
     }
     /* ------------------------------------------------------ the ground field */
@@ -324,6 +336,24 @@ export class ThrottlerHourglass extends Tower3D {
     this.field = at(new THREE.Mesh(fg, new THREE.ShaderMaterial({ uniforms: this.fieldU, vertexShader: FIELD_VS, fragmentShader: FIELD_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), 0, 0.005, 0, r);
     this.field.scale.setScalar(this.range);
     this.field.renderOrder = 2;
+  }
+
+  /** An armored fin standing out from a facet edge along the glass's profile (in the fin's own x-y plane, x outward). */
+  private fin(p: [number, number][], out: number, t: number, mat: THREE.Material, litEdge: boolean): THREE.Group {
+    const g = new THREE.Group();
+    const sh = new THREE.Shape();
+    const inner = p.map(([rr, yy]) => [rr + 0.001, yy] as [number, number]); // the facet edges sit at the profile radius
+    sh.moveTo(inner[0][0], inner[0][1]);
+    for (const [x, y] of inner.slice(1)) sh.lineTo(x, y);
+    for (const [x, y] of [...inner].reverse()) sh.lineTo(x + out, y);
+    sh.closePath();
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: t, bevelEnabled: false }); geo.translate(0, 0, -t / 2);
+    g.add(joint(new THREE.Mesh(geo, mat)));
+    if (litEdge) for (let i = 1; i < inner.length; i++) {
+      const a = new THREE.Vector3(inner[i - 1][0] + out + 0.001, inner[i - 1][1], 0), b = new THREE.Vector3(inner[i][0] + out + 0.001, inner[i][1], 0);
+      g.add(joint(strut(a, b, 0.003, this.litMat)));
+    }
+    return g;
   }
 
   /**
@@ -378,7 +408,7 @@ export class ThrottlerHourglass extends Tower3D {
       }
     }
     if (this.state === 'run') {
-      if (this.top <= 1e-6 && !this.packets.length) { this.state = this.press ? 'release' : 'flip'; this.st = 0; }
+      if (this.top <= 1e-6 && !this.packets.length) { this.state = this.vault ? 'release' : 'flip'; this.st = 0; }
     } else {
       this.st += dt;
       if (this.state === 'release' && this.st > 0.6) { this.state = 'flip'; this.st = 0; }
@@ -391,7 +421,7 @@ export class ThrottlerHourglass extends Tower3D {
         this.hg.rotation.x = this.rot + Math.PI * ease(flipU);
         if (flipU >= 1) {
           this.rot += Math.PI; this.hg.rotation.x = this.rot;
-          this.state = this.press ? 'engage' : 'run'; this.st = 0;
+          this.state = this.vault ? 'engage' : 'run'; this.st = 0;
         }
       } else if (this.state === 'engage' && this.st > 0.5) { this.state = 'run'; this.st = 0; }
     }
@@ -428,15 +458,14 @@ export class ThrottlerHourglass extends Tower3D {
     const front = Math.cos(this.hg.rotation.x) >= 0 ? 0 : Math.PI;
     for (const u of [up, dn]) { u.uFront.value = front; u.uT.value = this.scanT; u.uGlow.value = 1 + 0.25 * this.alert; }
 
-    // Deadlock's press: with hostiles in the field it comes down onto the top plate and locks the glass; the
-    // longer they stay the harder it bears down (Grind: the light builds, the packets space further); it lifts
-    // clear for every flip and comes back down after
-    if (this.press) {
-      const pr = this.press;
-      const want = (this.state === 'run' || this.state === 'engage') && (near || g > 0.02) ? 1 : 0;
-      this.pressU += (want - this.pressU) * Math.min(1, dt * 3);
-      pr.head.position.y = pr.up + (pr.down - 0.003 * g - pr.up) * ease(this.pressU);
-      for (const rm of pr.rams) rm.ram.set(rm.anchor, new THREE.Vector3(rm.anchor.x, pr.head.position.y + pr.crossT, 0));
+    // Deadlock's vault: the bolts sit home at rest; with hostiles in the field they drive in, and further as it
+    // grinds, while the ring turns down like a dial; they pull back for the flip and drive home after it
+    if (this.vault) {
+      const want = this.state === 'release' || this.state === 'flip' ? 0 : 1;
+      this.vaultU += (want - this.vaultU) * Math.min(1, dt * 4);
+      const reach = this.tierRing + 0.012 - 0.024 * g * this.vaultU + 0.03 * (1 - this.vaultU);
+      for (const bt of this.vault.bolts) bt.m.position.z = reach;
+      this.vault.ring.rotation.y = 0.35 * g * this.vaultU;
     }
 
     // the field drifts inward; the curtains pour while throttling; the collar's light builds as it grinds
@@ -445,10 +474,11 @@ export class ThrottlerHourglass extends Tower3D {
     this.fieldU.uOpacity.value = 0.035 + this.alert * 0.07 + b * 0.01;
     if (this.falls.length) {
       this.root.updateMatrixWorld();
+      const c = Math.cos(this.hg.rotation.x), set = c >= 0 ? this.lenses.a : this.lenses.b, upright = Math.pow(Math.abs(c), 6);
       for (const f of this.falls) {
-        this.root.worldToLocal(f.lens.getWorldPosition(f.u.uEm.value as THREE.Vector3));
+        this.root.worldToLocal(set[f.k].getWorldPosition(f.u.uEm.value as THREE.Vector3));
         (f.u.uT as { value: number }).value += dt * (0.8 + this.alert * 0.6);
-        (f.u.uOpacity as { value: number }).value = 0.03 + this.alert * 0.04 + b * 0.006;
+        (f.u.uOpacity as { value: number }).value = (0.03 + this.alert * 0.04 + b * 0.006) * upright;
       }
     }
     this.collarMat.emissiveIntensity += 0.25 * b + 1.4 * g;
@@ -458,7 +488,7 @@ export class ThrottlerHourglass extends Tower3D {
 }
 
 type DispU = {
-  uCS: { value: number }; uN: { value: number }; uLo: { value: number }; uHi: { value: number }; uDrain: { value: number }; uFront: { value: number }; uT: { value: number };
+  uCS: { value: number }; uY0: { value: number }; uN: { value: number }; uLo: { value: number }; uHi: { value: number }; uDrain: { value: number }; uFront: { value: number }; uT: { value: number };
   uPk: { value: THREE.Vector2[] }; uGlow: { value: number }; uColor: { value: THREE.Color };
 };
 
@@ -473,7 +503,7 @@ varying vec3 vP;
 void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
 `;
 const DISP_FS = /* glsl */ `
-uniform float uCS, uN, uLo, uHi, uDrain, uFront, uT, uGlow;
+uniform float uCS, uY0, uN, uLo, uHi, uDrain, uFront, uT, uGlow;
 uniform vec2 uPk[8];
 uniform vec3 uColor;
 varying vec3 vP;
@@ -482,7 +512,7 @@ void main() {
   float a = atan(vP.x, vP.z);
   float f = floor((a + Q * 0.5) / Q), ac = f * Q;
   float u = vP.x * cos(ac) - vP.z * sin(ac); // flat coordinate across this facet
-  float fr = (abs(vP.y) - 0.03) / uCS, row = floor(fr), fy = fract(fr);
+  float fr = (abs(vP.y) - uY0) / uCS, row = floor(fr), fy = fract(fr);
   float fc = u / uCS, col = floor(fc), fx = fract(fc);
   // hairline gaps, faded out before they get thinner than a pixel (that's where a grid starts to shimmer)
   float w = max(fwidth(fr), fwidth(fc)), g = 0.1, aa = w * 0.75;
