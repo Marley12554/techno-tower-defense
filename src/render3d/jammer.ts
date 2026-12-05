@@ -18,7 +18,7 @@
  *        carrying two shielded paddles, heavier whips with ferrules, a mounted power supply and a finned amplifier,
  *        braided cable
  *   III  military grade: a machined armored housing with light inlaid in its seams, the mast extended with four
- *        sector panels clamped up it (they cast the field), blade antennas on a hub, two amplifiers, a fan unit and a
+ *        sector panels clamped up it, blade antennas on a hub, two amplifiers, a fan unit and a
  *        junction box, zip-tied bundles
  *   IV   top tier (Deadlock): an armored skirt, the mast's third section carrying a heavy Yagi array that turns round smoothly
  *        at a steady rate, armored panels, stacked amplifiers, a cooling rig, heavy armored cable and a cable reel.
@@ -27,7 +27,6 @@
 import * as THREE from 'three';
 import { GEN, at, box, cyl, joint, prism, ring, strut } from './kit';
 import { Tower3D } from './core';
-import { FALL_FS, FALL_VS, FIELD_FS, FIELD_VS } from './throttler';
 
 const D = Math.PI / 180;
 export const JAMMER_COL = new THREE.Color('#00e4ff'); // aqua, the user's pick (round 44): bluer than the target swatch on purpose, so it reads as aqua on the navy board
@@ -62,10 +61,6 @@ export class Jammer extends Tower3D {
   private pingTex!: THREE.CanvasTexture;
   private pingCtx!: CanvasRenderingContext2D;
   private lenses: THREE.Object3D[] = [];
-  private falls: { u: Record<string, { value: unknown }>; lens: THREE.Object3D }[] = [];
-  private field: THREE.Mesh;
-  private fieldU = { uT: { value: 0 }, uOpacity: { value: 0.03 }, uColor: { value: COL.clone() } };
-  private drift = 0;
 
   constructor(readonly tier: 1 | 2 | 3 | 4) {
     super();
@@ -215,7 +210,7 @@ export class Jammer extends Tower3D {
       }
     }
     // III on: four sector panels clamped up the mast at different heights (assembled, not designed); each faces out
-    // on a diagonal, tilted down over the field, and casts one sector of the amplifier curtain
+    // on a diagonal, tilted down over the field (no light curtain: radio doesn't pour; user, round 44)
     if (T >= 3) {
       const hs = T === 3 ? [0.17, 0.25, 0.21, 0.29] : [0.2, 0.3, 0.25, 0.35];
       for (let k = 0; k < 4; k++) {
@@ -348,32 +343,13 @@ export class Jammer extends Tower3D {
     // soft rings roll out from the crown at a fixed tempo, always: it's simply running
     this.ringY = (T === 1 ? crownY + 0.08 : mastTop - 0.06);
     const rg = new THREE.RingGeometry(0.975, 1, 64); rg.rotateX(-Math.PI / 2); // a thin band: bright, not a wide wash
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < 1; k++) { // one ring at a time (user, round 44: the field effects together were clutter)
       // drawn brighter than white so they pass the bloom threshold and glow like the lit parts
       const mat = new THREE.MeshBasicMaterial({ color: COL.clone().multiplyScalar(1.5), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
       const m = at(new THREE.Mesh(rg, mat), 0, this.ringY, 0, r); m.renderOrder = 2;
-      this.rings.push({ m, mat, t: k * 1.2 });
+      this.rings.push({ m, mat, t: 0 });
     }
 
-    /* -------------------------------------- the amplifier curtains (III on) */
-    if (this.lenses.length) {
-      const geo = new THREE.BufferGeometry();
-      const NU = 26, NV = 18, pos: number[] = [], idx: number[] = [];
-      for (let i = 0; i <= NU; i++) for (let j = 0; j <= NV; j++) pos.push(i / NU, (j / NV) * 2 - 1, 0);
-      for (let i = 0; i < NU; i++) for (let j = 0; j < NV; j++) { const a = i * (NV + 1) + j, c = a + NV + 1; idx.push(a, c, a + 1, a + 1, c, c + 1); }
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
-      this.lenses.forEach((lens, k) => {
-        const u = { uEm: { value: new THREE.Vector3() }, uR: { value: this.range * 0.98 }, uA: { value: 45 * D + k * 90 * D }, uSpan: { value: 60 * D }, uT: { value: Math.random() * 5 }, uOpacity: { value: 0.03 }, uColor: { value: COL.clone().multiplyScalar(1.1) } };
-        const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: u, vertexShader: FALL_VS, fragmentShader: FALL_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-        m.frustumCulled = false; m.renderOrder = 2; r.add(m);
-        this.falls.push({ u, lens });
-      });
-    }
-    /* ------------------------------------------------------ the ground field */
-    const fg = new THREE.PlaneGeometry(2, 2); fg.rotateX(-Math.PI / 2);
-    this.field = at(new THREE.Mesh(fg, new THREE.ShaderMaterial({ uniforms: this.fieldU, vertexShader: FIELD_VS, fragmentShader: FIELD_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), 0, 0.005, 0, r);
-    this.field.scale.setScalar(this.range);
-    this.field.renderOrder = 2;
     void strut;
   }
 
@@ -398,10 +374,10 @@ export class Jammer extends Tower3D {
     const g = this.grind;
     // it runs at one tempo: rings roll out on a fixed beat, fans spin; only load (Grind) changes anything
     for (const rg of this.rings) {
-      rg.t = (rg.t + dt) % 2.4;
-      const u = rg.t / 2.4, rad = 0.12 + u * this.range * 0.55;
+      rg.t = (rg.t + dt) % 4;
+      const u = rg.t / 4, rad = 0.1 + u * this.range * 0.35; // a slow beat; it's gone well before the range edge
       rg.m.scale.setScalar(rad);
-      rg.mat.opacity = 0.75 * Math.pow(1 - u, 1.6) * (u < 0.08 ? u / 0.08 : 1); // glows bright near the crown, fades as it rolls out
+      rg.mat.opacity = 0.55 * Math.pow(1 - u, 2.2) * (u < 0.06 ? u / 0.06 : 1); // glows near the crown, fades fast as it rolls out
     }
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
@@ -411,16 +387,5 @@ export class Jammer extends Tower3D {
     const want = near ? 40 + 30 * this.tier + 700 * g : 12;
     this.ping += (want - this.ping) * Math.min(1, dt * 0.9);
     this.drawPing();
-    this.drift += dt * 0.15;
-    this.fieldU.uT.value = this.drift;
-    this.fieldU.uOpacity.value = 0.03 + this.meter * 0.04;
-    if (this.falls.length) {
-      this.root.updateMatrixWorld();
-      for (const f of this.falls) {
-        this.root.worldToLocal(f.lens.getWorldPosition(f.u.uEm.value as THREE.Vector3));
-        (f.u.uT as { value: number }).value += dt * 0.8;
-        (f.u.uOpacity as { value: number }).value = 0.03 + this.meter * 0.035;
-      }
-    }
   }
 }
