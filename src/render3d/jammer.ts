@@ -30,7 +30,7 @@ import { Tower3D } from './core';
 import { FALL_FS, FALL_VS, FIELD_FS, FIELD_VS } from './throttler';
 
 const D = Math.PI / 180;
-export const JAMMER_COL = new THREE.Color('#00fff0'); // aqua, the user's pick: fully saturated, no red (red tips cyan toward mint)
+export const JAMMER_COL = new THREE.Color('#00e4ff'); // aqua, the user's pick (round 44): bluer than the target swatch on purpose, so it reads as aqua on the navy board
 const COL = JAMMER_COL;
 /** The octagon is this tower's shape: a slab of apothem w/2, flats square to the camera. Origin at bottom center. */
 const oct = (w: number, h: number, mat: THREE.Material) => prism(8, w / 2 / Math.cos(Math.PI / 8), h, mat);
