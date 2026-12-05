@@ -350,6 +350,26 @@ export class Jammer extends Tower3D {
       this.rings.push({ m, mat, t: 0 });
     }
 
+    /* -------------------------------------------------------- the range edge */
+    // the field is the Jammer's whole job, so its edge is always shown: a thin steady line on the ground with a soft
+    // glow just inside it; nothing moves (user, round 44: without it "you can't tell the range")
+    {
+      const g = new THREE.PlaneGeometry(2, 2); g.rotateX(-Math.PI / 2);
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { uColor: { value: COL.clone() } },
+        vertexShader: 'varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: `uniform vec3 uColor; varying vec2 vP;
+          void main(){
+            float d = length(vP); float w = fwidth(d);
+            float line = smoothstep(0.988 - w, 0.988, d) * (1.0 - smoothstep(1.0 - w, 1.0, d));
+            float inner = smoothstep(0.72, 0.99, d) * (1.0 - smoothstep(0.99, 1.0, d));
+            float a = line * 0.32 + inner * inner * 0.06;
+            gl_FragColor = vec4(uColor * a, 1.0);
+          }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      const m = at(new THREE.Mesh(g, mat), 0, 0.006, 0, r); m.scale.setScalar(this.range); m.renderOrder = 2;
+    }
     void strut;
   }
 
