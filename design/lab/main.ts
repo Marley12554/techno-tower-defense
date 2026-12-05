@@ -110,8 +110,11 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPrefere
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+// tone mapping: ACES (the default so far) compresses bright saturated colors toward white, so lit cyan and green
+// both wash out to pale mint; ?tm=neutral or ?tm=agx compare curves that keep color truer
+const TM = new URLSearchParams(location.search).get('tm');
+renderer.toneMapping = TM === 'neutral' ? THREE.NeutralToneMapping : TM === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = TM === 'neutral' ? 1.0 : TM === 'agx' ? 1.25 : 1.15;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#0a0c0f');
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
