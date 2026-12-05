@@ -30,20 +30,49 @@
  * Grind (IV) shows as load: the amps' heat glow builds, the fans spin faster, the ping readout climbs.
  */
 import * as THREE from 'three';
-import { GEN, at, box, cyl, joint, prism, ring, strut } from './kit';
+import { GEN, at, box, cyl, joint, ring, strut } from './kit';
 import { Tower3D } from './core';
 
 const D = Math.PI / 180;
 export const JAMMER_COL = new THREE.Color('#00e4ff'); // aqua, the user's pick (round 44): bluer than the target swatch on purpose, so it reads as aqua on the navy board
 const COL = JAMMER_COL;
-/** The octagon is this tower's shape: a slab of apothem w/2, flats square to the camera. Origin at bottom center. */
-const oct = (w: number, h: number, mat: THREE.Material) => prism(8, w / 2 / Math.cos(Math.PI / 8), h, mat);
-/** Cable sheath: a lighter slate than the machine, so the slack reads against the dark metal. */
-const SHEATH = new THREE.MeshStandardMaterial({ color: '#5d6878', metalness: 0.15, roughness: 0.55 });
+/** The triangle is this tower's shape (user, round 46: three legs, three faces; the octagon belonged to the
+ *  hourglass's stop sign). Corners of a triangle of inradius `inr` with a corner at angle 0 (toward the camera, where
+ *  leg 0 stands), each corner cut back by `cut` of the side so it doesn't read as a blade. */
+function triPts(inr: number, cut = 0.1): THREE.Vector2[] {
+  const R = inr * 2, side = R * Math.sqrt(3), c = side * cut, out: THREE.Vector2[] = [];
+  const v = (k: number) => new THREE.Vector2(Math.sin((k * 120 * Math.PI) / 180) * R, Math.cos((k * 120 * Math.PI) / 180) * R);
+  for (let k = 0; k < 3; k++) {
+    const p = v(k), prev = v(k + 2), next = v(k + 1);
+    out.push(p.clone().add(prev.clone().sub(p).setLength(c)), p.clone().add(next.clone().sub(p).setLength(c)));
+  }
+  return out;
+}
+/** A flat slab (or ring, with `hole`) on the triangle, thickness h, origin at its bottom center. */
+function tri(inr: number, h: number, mat: THREE.Material, hole = 0, cut = 0.1): THREE.Mesh {
+  const s = new THREE.Shape(triPts(inr, cut));
+  if (hole > 0) s.holes.push(new THREE.Path(triPts(hole, cut).reverse()));
+  const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }); g.rotateX(Math.PI / 2); g.translate(0, h, 0);
+  const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+/** A thin closed outline along a triangle of inradius `inr` (lit rims, rails), tube radius `tr`. */
+function triLoop(inr: number, tr: number, mat: THREE.Material, cut = 0.1): THREE.Mesh {
+  const pts = triPts(inr, cut).map((q) => new THREE.Vector3(q.x, 0, q.y));
+  const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.05);
+  return new THREE.Mesh(new THREE.TubeGeometry(curve, 60, tr, 6, true), mat);
+}
+/** Coax jacket: near black, so the leads read against the pale mast (round 46: slate cables vanished on dark steel). */
+const SHEATH = new THREE.MeshStandardMaterial({ color: '#16191e', metalness: 0.1, roughness: 0.6 });
+/** Galvanized steel for the lattice: a pale, matte value so the open frame keeps a clear shape against the dark
+ *  plinth and board (round 46: in gunmetal the skeleton blended into the base). Low metalness, or it mirrors the dark
+ *  scene and goes dark again. */
+const GALV = new THREE.MeshStandardMaterial({ color: '#b3bdc7', metalness: 0.3, roughness: 0.5 });
 /** Radome: pale fiberglass over the panels and whips. */
 const GLASSFIBER = new THREE.MeshStandardMaterial({ color: '#9aa6b2', metalness: 0.05, roughness: 0.5 });
-const ring8 = (r: number, tube: number, mat: THREE.Material) => { const m = ring(r, tube, mat, 8); m.rotation.y = Math.PI / 8; return m; };
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const MAX_HITS = 8;
+const _p = new THREE.Vector3();
 
 /** A cable from a to b that sags under its own weight by `droop`; its ends are recorded for the floating check. */
 function cable(a: THREE.Vector3, b: THREE.Vector3, droop: number, r: number, mat: THREE.Material, push?: THREE.Vector3): THREE.Mesh {
@@ -52,15 +81,6 @@ function cable(a: THREE.Vector3, b: THREE.Vector3, droop: number, r: number, mat
   const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
   const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, r, 6), mat);
   m.castShadow = true; m.userData.joint = true; m.userData.ends = [a.clone(), b.clone()];
-  return m;
-}
-
-/** A flat octagonal ring (a walkway): outer and inner apothems, thickness h. Origin at its bottom. */
-function octRing(outer: number, inner: number, h: number, mat: THREE.Material): THREE.Mesh {
-  const pts = (ap: number) => Array.from({ length: 8 }, (_, k) => { const a = (k * 45 + 22.5) * D, rr = ap / Math.cos(Math.PI / 8); return new THREE.Vector2(Math.sin(a) * rr, Math.cos(a) * rr); });
-  const s = new THREE.Shape(pts(outer)); s.holes.push(new THREE.Path(pts(inner).reverse()));
-  const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }); g.rotateX(Math.PI / 2); g.translate(0, h, 0);
-  const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
   return m;
 }
 
@@ -76,6 +96,7 @@ export class Jammer extends Tower3D {
   private pingShown = -1;
   private pingTex!: THREE.CanvasTexture;
   private pingCtx!: CanvasRenderingContext2D;
+  private fieldU!: { uColor: { value: THREE.Color }; uT: { value: number }; uRange: { value: number }; uN: { value: number }; uHit: { value: THREE.Vector3[] } };
 
   constructor(readonly tier: 1 | 2 | 3 | 4) {
     super();
@@ -92,16 +113,16 @@ export class Jammer extends Tower3D {
     /* -------------------------------------------------------------- plinth */
     let y0: number, lowDeck: number;
     if (T === 1) {
-      at(oct(0.62, 0.045, GEN.gunmetal), 0, 0, 0, r);
-      joint(at(oct(0.624, 0.004, inlay), 0, 0.02, 0, r));
-      at(oct(0.44, 0.04, GEN.armor), 0, 0.045, 0, r);
+      at(tri(0.24, 0.045, GEN.gunmetal), 0, 0, 0, r);
+      joint(at(tri(0.242, 0.004, inlay), 0, 0.02, 0, r));
+      at(tri(0.175, 0.04, GEN.armor), 0, 0.045, 0, r);
       y0 = 0.085; lowDeck = 0.045;
     } else {
-      at(oct(0.86, 0.03, GEN.gunmetalDark), 0, 0, 0, r);
-      joint(at(oct(0.864, 0.004, inlay), 0, 0.012, 0, r));
-      at(oct(0.68, 0.045, GEN.gunmetal), 0, 0.03, 0, r);
-      joint(at(oct(0.684, 0.004, inlay), 0, 0.05, 0, r));
-      at(oct(0.44, 0.04, GEN.armor), 0, 0.075, 0, r);
+      at(tri(0.275, 0.03, GEN.gunmetalDark), 0, 0, 0, r);
+      joint(at(tri(0.277, 0.004, inlay), 0, 0.012, 0, r));
+      at(tri(0.23, 0.045, GEN.gunmetal), 0, 0.03, 0, r);
+      joint(at(tri(0.232, 0.004, inlay), 0, 0.05, 0, r));
+      at(tri(0.175, 0.04, GEN.armor), 0, 0.075, 0, r);
       y0 = 0.115; lowDeck = 0.075;
     }
 
@@ -116,12 +137,12 @@ export class Jammer extends Tower3D {
     const face = (fa: number, y: number, out = 0) => V(Math.sin(fa) * (R(y) * 0.5 + out), y, Math.cos(fa) * (R(y) * 0.5 + out));
     const FACES = [60 * D, 180 * D, 300 * D];
     const BAY = 60 * D; // the cabinet's door faces out through this face's open bottom bay
-    const legR = [0.013, 0.0145, 0.016, 0.018][T - 1];
-    const braceR = T === 1 ? 0.005 : 0.006;
+    const legR = [0.0145, 0.016, 0.0175, 0.019][T - 1];
+    const braceR = T === 1 ? 0.0055 : 0.0065;
     const top = y0 + nSec * S;
     const addStrut = (a: THREE.Vector3, b: THREE.Vector3, rad: number, mat: THREE.Material) => { const m = strut(a, b, rad, mat); joint(m); r.add(m); return m; };
     for (const a of LEGS) {
-      for (let s = 0; s < nSec; s++) addStrut(leg(a, y0 + s * S), leg(a, y0 + (s + 1) * S), legR, GEN.armor);
+      for (let s = 0; s < nSec; s++) addStrut(leg(a, y0 + s * S), leg(a, y0 + (s + 1) * S), legR, GALV);
       // foot plate and anchor bolts; III on, gussets either side of the leg
       const f = leg(a, y0);
       const fp = joint(at(box(0.05, 0.008, 0.05, GEN.gunmetalDark, 0.002), f.x, y0, f.z, r)); fp.rotation.y = a;
@@ -145,16 +166,16 @@ export class Jammer extends Tower3D {
         const a1 = fa - 60 * D, a2 = fa + 60 * D;
         if (s > 0 || fa !== BAY) {
           if (T === 1) { // flat zigzag straps, the cheapest bracing there is
-            addStrut(leg(a1, yb + 0.02), leg(a2, yb + S / 2), braceR, GEN.trim);
-            addStrut(leg(a2, yb + S / 2), leg(a1, yt), braceR, GEN.trim);
+            addStrut(leg(a1, yb + 0.02), leg(a2, yb + S / 2), braceR, GALV);
+            addStrut(leg(a2, yb + S / 2), leg(a1, yt), braceR, GALV);
           } else { // proper X braces, crossing at the face center
-            addStrut(leg(a1, yb + (s === 0 ? 0.015 : 0)), leg(a2, yt), braceR, GEN.trim);
-            addStrut(leg(a2, yb + (s === 0 ? 0.015 : 0)), leg(a1, yt), braceR, GEN.trim);
+            addStrut(leg(a1, yb + (s === 0 ? 0.015 : 0)), leg(a2, yt), braceR, GALV);
+            addStrut(leg(a2, yb + (s === 0 ? 0.015 : 0)), leg(a1, yt), braceR, GALV);
           }
         }
-        addStrut(leg(a1, yt), leg(a2, yt), braceR + 0.0005, GEN.trim); // the horizontal at the section's top
+        addStrut(leg(a1, yt), leg(a2, yt), braceR + 0.0005, GALV); // the horizontal at the section's top
         addStrut(leg(a1, yt).add(V(0, -0.009, 0)), leg(a2, yt).add(V(0, -0.011, 0)), 0.0048, lit); // with a lit conduit along it: it counts the sections
-        if (s === 0 && fa === BAY) addStrut(leg(a1, y0 + 0.135), leg(a2, y0 + 0.135), braceR + 0.001, GEN.trim); // the bay header
+        if (s === 0 && fa === BAY) addStrut(leg(a1, y0 + 0.135), leg(a2, y0 + 0.135), braceR + 0.001, GALV); // the bay header
       }
       if (T >= 2 && s < nSec - 1) for (const a of LEGS) { // splice plates where the sections bolt together
         const p = leg(a, yt); const sp = joint(at(box(0.024, 0.034, 0.024, GEN.gunmetal, 0.003), p.x, yt - 0.017, p.z, r)); sp.rotation.y = a;
@@ -165,16 +186,19 @@ export class Jammer extends Tower3D {
     {
       const g = new THREE.CylinderGeometry(R(top) + 0.02, R(top) + 0.02, 0.01, 3); g.translate(0, 0.005, 0);
       joint(at(new THREE.Mesh(g, GEN.gunmetal), 0, top - 0.004, 0, r));
+      // the crown lamp: a steady light where the interference rings start (the mast's one focus; IV adds the beacon)
+      joint(at(cyl(0.016, 0.012, GEN.gunmetalDark, 12), 0, top + 0.006, 0, r));
+      joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.013, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), lit), 0, top + 0.018, 0, r));
     }
     // IV: the tapering top section, the same lattice carried up to the rotator
     let yagiBase = top;
     if (T === 4) {
       const yb = top, yt = top + S;
-      for (const a of LEGS) addStrut(leg(a, yb), leg(a, yt), legR * 0.85, GEN.armor);
+      for (const a of LEGS) addStrut(leg(a, yb), leg(a, yt), legR * 0.85, GALV);
       for (const fa of FACES) {
         const a1 = fa - 60 * D, a2 = fa + 60 * D;
-        addStrut(leg(a1, yb), leg(a2, yt), braceR, GEN.trim); addStrut(leg(a2, yb), leg(a1, yt), braceR, GEN.trim);
-        addStrut(leg(a1, yt), leg(a2, yt), braceR, GEN.trim);
+        addStrut(leg(a1, yb), leg(a2, yt), braceR, GALV); addStrut(leg(a2, yb), leg(a1, yt), braceR, GALV);
+        addStrut(leg(a1, yt), leg(a2, yt), braceR, GALV);
       }
       const g = new THREE.CylinderGeometry(R(yt) + 0.016, R(yt) + 0.016, 0.01, 3); g.translate(0, 0.005, 0);
       joint(at(new THREE.Mesh(g, GEN.gunmetal), 0, yt - 0.004, 0, r));
@@ -192,7 +216,7 @@ export class Jammer extends Tower3D {
       const g = at(new THREE.Group(), p.x, crownY, p.z, r); g.rotation.y = a;
       joint(at(box(0.026, 0.012, 0.05, GEN.gunmetal, 0.003), 0, -0.006, -0.012, g)); // the bracket, clamped over the leg top
       let by = 0.006;
-      if (T === 4) { joint(at(prism(8, 0.016, 0.03, GEN.armor), 0, by, 0, g)); joint(at(ring8(0.0165, 0.003, lit), 0, by + 0.022, 0, g)); by += 0.03; }
+      if (T === 4) { joint(at(cyl(0.016, 0.03, GEN.armor, 14), 0, by, 0, g)); joint(at(ring(0.0165, 0.003, lit, 14), 0, by + 0.022, 0, g)); by += 0.03; }
       joint(at(cyl(0.011, 0.012, GEN.trim, 10), 0, by, 0, g)); // screw-on base
       by += 0.012;
       const shaft = at(new THREE.Group(), 0, by, 0, g);
@@ -246,7 +270,7 @@ export class Jammer extends Tower3D {
     /* ------------------------------------------------------- the power brick */
     // Same spot every tier, on the lower plinth layer in front of the bay.
     {
-      const ba = 28 * D, br = T === 1 ? 0.272 : 0.29;
+      const ba = 15 * D, br = 0.29; // round 46: moved once for the triangular base, then the same spot every tier
       const bg = at(new THREE.Group(), Math.sin(ba) * br, lowDeck, Math.cos(ba) * br, r); bg.rotation.y = ba + (T === 1 ? 0.35 : 0) + Math.PI / 2;
       let by = 0;
       if (T >= 2) { joint(at(box(0.1, 0.006, 0.062, GEN.gunmetalDark, 0.002), 0, 0, 0, bg)); by = 0.006; } // mounting plate (joint: the clip check boxes the octagonal plinth as a square; this sits clear of the octagon)
@@ -308,8 +332,9 @@ export class Jammer extends Tower3D {
       if (T === 4) for (let k = 0; k < 5; k++) joint(at(box(pw * 0.8, 0.003, 0.012, GEN.fin, 0.001), 0, -0.06 + k * 0.03, -0.015, pg)); // heat sink behind
       at(box(pw, ph, 0.02, T === 4 ? GEN.gunmetalDark : GEN.gunmetal, 0.005), 0, -ph / 2, -0.008, pg);
       if (T >= 3) joint(at(box(pw - 0.006, ph - 0.01, 0.01, GLASSFIBER, 0.005), 0, -ph / 2 + 0.005, 0.008, pg)); // radome
-      // the emitter face: the panel is the part doing the jamming, so its face is lit (under the radome from III, which glows through)
-      joint(at(box(pw * 0.62, ph * 0.78, 0.003, lit, 0.001), 0, -ph * 0.39 - 0.008, T >= 3 ? 0.0135 : 0.0035, pg));
+      // the emitter columns: three thin lit element strips down the face (round 46: a fully lit face bloomed into a blob
+      // that hid the mast behind it)
+      for (const sx of [-1, 0, 1]) joint(at(box(0.0045, ph * 0.74, 0.003, inlay, 0.001), sx * pw * 0.26, -ph * 0.37 - 0.008, T >= 3 ? 0.0135 : 0.0035, pg));
       if (T === 4) for (const sx of [-1, 1]) joint(at(box(0.008, ph + 0.008, 0.03, GEN.armor, 0.002), sx * (pw / 2 + 0.003), -ph / 2 - 0.004, -0.004, pg)); // armored edges
       g.updateMatrixWorld(true);
       return { g, back: (x: number, yy: number) => g.localToWorld(V(x, yy, 0.06)).sub(r.position) };
@@ -321,14 +346,18 @@ export class Jammer extends Tower3D {
     /* ------------------------------------------------- walkway and ladder */
     const walkY = y0 + 0.4;
     if (T >= 3) {
-      const oa = 0.165, ia = 0.088;
-      joint(at(octRing(oa, ia, 0.01, GEN.gunmetal), 0, walkY - 0.01, 0, r));
-      for (let k = 0; k < 8; k++) { const a = (k * 45) * D; joint(at(box(0.004, 0.003, oa - ia - 0.01, GEN.trim, 0.001), Math.sin(a) * (oa + ia) / 2, walkY, Math.cos(a) * (oa + ia) / 2, r)).rotation.y = a; } // grating ribs
-      joint(at(ring8((oa + 0.002) / Math.cos(Math.PI / 8), 0.003, lit), 0, walkY - 0.005, 0, r)); // lit rim
+      // a triangular grating platform; the legs pass up through its corners
+      const oa = 0.125, ia = 0.073;
+      joint(at(tri(oa, 0.01, GEN.gunmetal, ia, 0.06), 0, walkY - 0.01, 0, r));
+      for (let k = 0; k < 3; k++) for (const t of [-0.5, 0, 0.5]) { // grating ribs across each side
+        const fa = (k * 120 + 60) * D, ta = fa + Math.PI / 2, mr = (oa + ia) / 2;
+        const rib = joint(at(box(0.004, 0.003, oa - ia - 0.008, GEN.trim, 0.001), Math.sin(fa) * mr + Math.sin(ta) * t * 0.12, walkY, Math.cos(fa) * mr + Math.cos(ta) * t * 0.12, r)); rib.rotation.y = fa;
+      }
+      joint(at(triLoop(oa + 0.001, 0.003, lit, 0.06), 0, walkY - 0.005, 0, r)); // lit rim
       if (T === 4) { // the railing
-        const rr = (oa - 0.006) / Math.cos(Math.PI / 8);
-        for (let k = 0; k < 8; k++) { const a = (k * 45 + 22.5) * D; joint(at(cyl(0.0028, 0.05, GEN.trim, 6), Math.sin(a) * rr, walkY, Math.cos(a) * rr, r)); }
-        for (const yy of [0.05, 0.026]) joint(at(ring8(rr, 0.0026, GEN.trim), 0, walkY + yy, 0, r));
+        const rr = oa - 0.006;
+        for (const q of triPts(rr, 0.06)) joint(at(cyl(0.0028, 0.05, GEN.trim, 6), q.x, walkY, q.y, r));
+        for (const yy of [0.05, 0.026]) joint(at(triLoop(rr, 0.0026, GEN.trim, 0.06), 0, walkY + yy, 0, r));
       }
       // the cable ladder up the front leg
       const out = 0.026, side = V(1, 0, 0);
@@ -339,8 +368,8 @@ export class Jammer extends Tower3D {
 
     /* ----------------------------------------------------------------- Yagi */
     if (T === 4) {
-      at(prism(8, 0.028, 0.04, GEN.armor), 0, yagiBase, 0, r); // the rotator
-      joint(at(ring8(0.029, 0.003, lit), 0, yagiBase + 0.028, 0, r));
+      at(cyl(0.028, 0.04, GEN.armor, 16), 0, yagiBase, 0, r); // the rotator (round: it turns)
+      joint(at(ring(0.029, 0.003, lit, 16), 0, yagiBase + 0.028, 0, r));
       const head = at(new THREE.Group(), 0, yagiBase + 0.04, 0, r);
       joint(at(cyl(0.008, 0.05, GEN.trim, 10), 0, 0, 0, head)); // the pole
       joint(at(box(0.02, 0.02, 0.34, GEN.gunmetal, 0.004), 0, 0.03, 0.02, head)); // the boom
@@ -354,48 +383,56 @@ export class Jammer extends Tower3D {
     }
 
     /* ------------------------------------------- cable management: none */
-    // Leads nobody tidied: they sag between zip ties, each one connecting two real things.
+    // Leads nobody tidied, each connecting two real things. Where a lead is zip-tied along a leg it runs straight and
+    // tight against the steel (round 46: sagging between every tie made it ripple like a wave); the mess is in the
+    // free spans, which hang in loose loops between the mast and the gear.
     const cab = [0.009, 0.0095, 0.01, 0.011][T - 1];
-    const tie = (p: THREE.Vector3, a: number) => { const t = joint(at(box(0.018, 0.007, 0.018, GEN.trim, 0.002), p.x, p.y - 0.0035, p.z, r)); t.rotation.y = a; };
-    /** A lead tied at each point in turn, sagging (and bellying outward by `belly`) between ties. */
-    const run = (pts: THREE.Vector3[], droop: number, belly: number, rad = cab, tieAt: number[] = []) => {
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i], b = pts[i + 1], m = a.clone().add(b).multiplyScalar(0.5);
-        const o = V(m.x, 0, m.z).normalize().multiplyScalar(belly);
-        r.add(cable(a, b, droop, rad, SHEATH, o));
+    const tie = (p: THREE.Vector3, a: number) => { const t = joint(at(box(0.02, 0.007, 0.02, GEN.rubber, 0.002), p.x, p.y - 0.0035, p.z, r)); t.rotation.y = a; };
+    /** A free span: it hangs under its own weight, sagging about a third of its length. */
+    const hang = (a: THREE.Vector3, b: THREE.Vector3, rad = cab, push?: THREE.Vector3, sag = 0.32) => r.add(cable(a, b, a.distanceTo(b) * sag, rad, SHEATH, push));
+    /** A lead tied flat along leg `la` from y1 to y2 (`side` shifts it round the leg), with a tie every ~0.07. */
+    const along = (la: number, y1: number, y2: number, rad = cab, side = 0) => {
+      const n = Math.max(1, Math.round(Math.abs(y2 - y1) / 0.07));
+      const p = (y: number) => { const q = leg(la, y, legR + rad * 0.9); return q.add(V(Math.cos(la) * side, 0, -Math.sin(la) * side)); };
+      for (let i = 0; i < n; i++) {
+        const ya = y1 + ((y2 - y1) * i) / n, yb = y1 + ((y2 - y1) * (i + 1)) / n;
+        r.add(cable(p(ya), p(yb), 0.0015, rad, SHEATH));
+        tie(p(ya), la);
       }
-      for (const i of tieAt) tie(pts[i], Math.atan2(pts[i].x, pts[i].z));
+      return { a: p(y1), b: p(y2) };
     };
     const cabTop = (x: number) => cabPt(x, ch - 0.01, cz);
     const wb = (i: number) => { const p = leg(LEGS[i], crownY, 0.03); p.y = crownY - 0.002; return p; }; // inside a whip bracket
-    // the feed up to the whips: up the front leg (I-II on the leg, III on the cable ladder), then to the bracket
+    // the feed up to the whips: a loose loop from the cabinet to the front leg, tied up the leg (III on, the bundle on
+    // the cable ladder), and a short loop into the bracket
     if (T <= 2) {
-      const pts = [cabTop(0.02), leg(0, y0 + 0.14), leg(0, y0 + 0.2)];
-      if (T === 2) pts.push(leg(0, y0 + 0.27), leg(0, y0 + 0.34));
-      pts.push(wb(0));
-      run(pts, 0.022, 0.03, cab, pts.map((_, i) => i).slice(1, -1));
+      const run = along(0, y0 + 0.15, crownY - 0.05);
+      hang(cabTop(0.02), run.a, cab, V(0, 0, 0.03));
+      hang(run.b, wb(0), cab, V(0, 0, 0.02), 0.25);
     } else {
-      // the bundle: three leads up the ladder, sagging between ties on the rungs
-      const out = 0.026, ys = [y0 + 0.05, y0 + 0.15, y0 + 0.26, y0 + 0.37];
+      // the bundle: three leads side by side up the ladder, tied at the rungs
+      const out = 0.026, yA = y0 + 0.05, yB = walkY - 0.02;
       [-0.008, 0, 0.008].forEach((dx, j) => {
-        const pts = [cabTop(-0.03 + j * 0.03), ...ys.map((yy) => leg(0, yy).add(V(dx, 0, out)))];
-        run(pts, 0.018 + j * 0.006, 0.02 + j * 0.008, cab);
+        const pa = leg(0, yA).add(V(dx, 0, out)), pb = leg(0, yB).add(V(dx, 0, out));
+        r.add(cable(pa, pb, 0.002, cab, SHEATH));
+        hang(cabTop(-0.03 + j * 0.03), pa, cab, V(0, 0, 0.025 + j * 0.01), 0.4); // each lead loops down out of the cabinet
       });
-      for (const yy of ys) tie(leg(0, yy).add(V(0, 0, out)), 0);
+      for (let yy = yA + 0.07; yy < yB; yy += 0.07) tie(leg(0, yy).add(V(0, 0, out)), 0);
       // above the walkway the feed carries on up the front leg to the whips
-      const pts = [leg(0, walkY + 0.015), leg(0, y0 + 0.5), leg(0, y0 + 0.58), wb(0)];
-      run(pts, 0.02, 0.03, cab, [1, 2]);
-      // a slack coil hung on a hook under the walkway's front-left edge
-      const ha = 330 * D, hp = V(Math.sin(ha) * 0.17, walkY - 0.01, Math.cos(ha) * 0.17);
+      const up = along(0, walkY + 0.02, crownY - 0.05);
+      hang(up.b, wb(0), cab, V(0, 0, 0.02), 0.25);
+      // a slack coil hung on a hook under the walkway's front-left edge: big enough to read from across the board
+      const ha = 330 * D, hp = V(Math.sin(ha) * 0.135, walkY - 0.01, Math.cos(ha) * 0.135);
       joint(at(box(0.008, 0.02, 0.008, GEN.trim, 0.002), hp.x, hp.y - 0.02, hp.z, r));
-      const coil = joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.026, cab, 6, 18), SHEATH), hp.x, hp.y - 0.044, hp.z, r));
-      coil.rotation.y = ha + Math.PI / 2;
-      for (const k of [0, 1]) { const c2 = joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.024 + k * 0.004, cab * 0.9, 6, 18), SHEATH), hp.x, hp.y - 0.042 - k * 0.003, hp.z, r)); c2.rotation.y = ha + Math.PI / 2 + 0.15 * (k + 1); }
-      // the coil's lead runs to the cabinet
-      r.add(cable(V(hp.x, hp.y - 0.018, hp.z), cabTop(-0.045), 0.06, cab, SHEATH, V(Math.sin(ha) * 0.04, 0, Math.cos(ha) * 0.04)));
+      for (const k of [0, 1, 2]) {
+        const c2 = joint(at(new THREE.Mesh(new THREE.TorusGeometry(0.034 + k * 0.004, cab, 6, 20), SHEATH), hp.x, hp.y - 0.054 - k * 0.004, hp.z, r));
+        c2.rotation.y = ha + Math.PI / 2 + 0.14 * k;
+      }
+      // the coil's lead hangs down to the cabinet
+      hang(V(hp.x, hp.y - 0.02, hp.z), cabTop(-0.045), cab, V(Math.sin(ha) * 0.03, 0, Math.cos(ha) * 0.03), 0.3);
     }
     // a stray lead from the right whip's bracket hanging down to the cabinet (I-II), later to the walkway (III-IV)
-    r.add(cable(wb(1), T <= 2 ? cabTop(0.045) : V(Math.sin(150 * D) * 0.15, walkY - 0.005, Math.cos(150 * D) * 0.15), T <= 2 ? 0.07 : 0.05, cab * 0.9, SHEATH, V(Math.sin(120 * D) * 0.05, 0, Math.cos(120 * D) * 0.05)));
+    r.add(cable(wb(1), T <= 2 ? cabTop(0.045) : V(Math.sin(150 * D) * 0.13, walkY - 0.005, Math.cos(150 * D) * 0.13), T <= 2 ? 0.07 : 0.05, cab * 0.9, SHEATH, V(Math.sin(120 * D) * 0.05, 0, Math.cos(120 * D) * 0.05)));
     if (T >= 2) {
       // the first amp's feed from the cabinet, with a drip loop under the amp; the amp on to the first panel
       const a1 = amps[0]; a1.updateMatrixWorld(true);
@@ -408,18 +445,19 @@ export class Jammer extends Tower3D {
       const a2 = amps[1]; a2.updateMatrixWorld(true);
       r.add(cable(cabTop(-0.045), a2.localToWorld(V(0, 0.004, 0.042)).sub(r.position), 0.07, cab, SHEATH, V(-0.03, 0, -0.02)));
       for (const [i, fa] of [[1, 60 * D], [2, 180 * D]] as [number, number][]) {
-        const from = V(Math.sin(fa) * 0.16, walkY, Math.cos(fa) * 0.16);
+        const from = V(Math.sin(fa) * 0.115, walkY, Math.cos(fa) * 0.115);
         r.add(cable(from, panels[i].back(0, -0.09), 0.03, cab, SHEATH, V(Math.sin(fa) * 0.03, 0, Math.cos(fa) * 0.03)));
       }
     }
     if (T === 4) {
-      // the Yagi's heavy feed down the front with a service loop, to the walkway
-      run([V(0, yagiBase + 0.01, 0.028), leg(0, y0 + 0.66), leg(0, walkY + 0.02)], 0.06, 0.05, cab * 1.15, [1]);
+      // the Yagi's heavy feed: a loose service loop down off the rotator, then tied flat down the front leg
+      const yf = along(0, walkY + 0.02, y0 + 0.66, cab * 1.15, 0.018); // beside the whip feed, down to the walkway
+      hang(V(0, yagiBase + 0.01, 0.026), yf.b, cab * 1.15, V(0, 0, 0.05), 0.45);
       // the third amp's feed
       const a3 = amps[2]; a3.updateMatrixWorld(true);
       r.add(cable(a3.localToWorld(V(0, 0.004, 0.042)).sub(r.position), amps[0].localToWorld(V(0.02, 0.07, 0.042)).sub(r.position), 0.03, cab, SHEATH, V(0.02, 0, 0)));
       // a cable reel on the lower deck, front left, paying out to the cabinet
-      const ra = -40 * D, rp = V(Math.sin(ra) * 0.29, lowDeck, Math.cos(ra) * 0.29);
+      const ra = -12 * D, rp = V(Math.sin(ra) * 0.303, lowDeck, Math.cos(ra) * 0.303);
       const rl = at(new THREE.Group(), rp.x, rp.y, rp.z, r); rl.rotation.y = ra;
       for (const sx of [-1, 1]) joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.006, 16).rotateZ(Math.PI / 2), GEN.gunmetal), sx * 0.022, 0.046, 0, rl));
       joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 14).rotateZ(Math.PI / 2), GEN.rubber), 0, 0.046, 0, rl));
@@ -439,24 +477,50 @@ export class Jammer extends Tower3D {
     }
 
     /* -------------------------------------------------------- the range edge */
-    // the field is the Jammer's whole job, so its edge is always shown: a thin steady line on the ground with a soft
-    // glow just inside it; nothing moves (user, round 44: without it "you can't tell the range")
+    // The field is the Jammer's whole job, so its edge is always shown (user, round 44: without it "you can't tell the
+    // range"). Round 46 (user: a static edge felt "inanimate"): the broadcast itself is invisible, like real radio, so
+    // at rest the edge only carries a slow, faint shimmer along its line; what shows is the interference: wherever
+    // traffic is inside the field, the ground round it ripples in slow rings and the edge bows out where a packet
+    // presses against it. Busy fields look busy, empty ones calm; nothing flashes.
     {
       const g = new THREE.PlaneGeometry(2, 2); g.rotateX(-Math.PI / 2);
+      this.fieldU = {
+        uColor: { value: COL.clone() }, uT: { value: 0 }, uRange: { value: this.range }, uN: { value: 0 },
+        uHit: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector3()) },
+      };
       const mat = new THREE.ShaderMaterial({
-        uniforms: { uColor: { value: COL.clone() } },
+        uniforms: this.fieldU,
         vertexShader: 'varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: `uniform vec3 uColor; varying vec2 vP;
+        fragmentShader: `uniform vec3 uColor; uniform float uT; uniform float uRange; uniform int uN; uniform vec3 uHit[${MAX_HITS}];
+          varying vec2 vP;
           void main(){
-            float d = length(vP); float w = fwidth(d);
-            float line = smoothstep(0.988 - w, 0.988, d) * (1.0 - smoothstep(1.0 - w, 1.0, d));
-            float inner = smoothstep(0.72, 0.99, d) * (1.0 - smoothstep(0.99, 1.0, d));
-            float a = line * 0.32 + inner * inner * 0.06;
+            float d = length(vP);
+            float ang = atan(vP.y, vP.x);
+            float rip = 0.0, bow = 0.0, near = 0.0;
+            for (int i = 0; i < ${MAX_HITS}; i++) {
+              if (i >= uN) break;
+              vec2 h = uHit[i].xy; float s = uHit[i].z;
+              float r = length(vP - h) * uRange;                       // world distance to the packet
+              float wave = pow(max(0.0, cos(6.2832 * (r / 0.085 - uT * 0.9))), 8.0); // rings drifting outward
+              rip += s * wave * (1.0 - smoothstep(0.05, 0.3, r)) * smoothstep(0.02, 0.06, r);
+              rip += s * 0.35 * exp(-r * r / 0.0035);                  // a soft disturbance right under it
+              float e = length(vP / max(d, 1e-4) - h / max(length(h), 1e-4)) * uRange; // along the edge
+              float pull = s * exp(-e * e / 0.06) * smoothstep(0.6, 0.95, length(h));
+              bow = max(bow, pull); near = max(near, pull);
+            }
+            float edge = 0.955 + 0.025 * bow;                         // the edge bows outward where traffic presses
+            float w = fwidth(d);
+            float shimmer = 0.78 + 0.22 * sin(ang * 9.0 + uT * 0.5) * sin(ang * 4.0 - uT * 0.31);
+            float line = smoothstep(edge - w, edge, d) * (1.0 - smoothstep(edge + 0.012 - w, edge + 0.012, d));
+            float inner = smoothstep(0.69, edge, d) * (1.0 - smoothstep(edge, edge + 0.012, d));
+            float inside = 1.0 - smoothstep(edge - 0.02, edge, d);
+            float a = line * 0.32 * shimmer * (1.0 + 1.2 * near) + inner * inner * 0.06 + rip * 0.2 * inside;
             gl_FragColor = vec4(uColor * a, 1.0);
           }`,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       });
-      const m = at(new THREE.Mesh(g, mat), 0, 0.006, 0, r); m.scale.setScalar(this.range); m.renderOrder = 2;
+      const m = at(new THREE.Mesh(g, mat), 0, 0.006, 0, r); m.scale.setScalar(this.range * 1.04); m.renderOrder = 2;
+      this.fieldU.uRange.value = this.range * 1.04;
     }
   }
 
@@ -484,6 +548,14 @@ export class Jammer extends Tower3D {
       const u = rg.t / 4, rad = 0.1 + u * this.range * 0.35; // a slow beat; it's gone well before the range edge
       rg.m.scale.setScalar(rad);
       rg.mat.opacity = 0.55 * Math.pow(1 - u, 2.2) * (u < 0.06 ? u / 0.06 : 1); // glows near the whips, fades fast as it rolls out
+    }
+    // the field: a slow clock for the shimmer and ripples, and where each jammed packet is (in the plane's unit space)
+    const U = this.fieldU, n = Math.min(MAX_HITS, targets.length), sc = U.uRange.value;
+    U.uT.value += dt; U.uN.value = n;
+    for (let i = 0; i < n; i++) {
+      this.root.worldToLocal(_p.copy(targets[i]));
+      const dist = Math.hypot(_p.x, _p.z);
+      U.uHit.value[i].set(_p.x / sc, _p.z / sc, Math.min(1, Math.max(0, (this.range - dist) / 0.25))); // fades in as it crosses the edge
     }
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
