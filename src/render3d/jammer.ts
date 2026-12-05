@@ -20,8 +20,8 @@
  *   III  military grade: a machined armored housing with light inlaid in its seams, the mast extended with four
  *        sector panels clamped up it (they cast the field), blade antennas on a hub, two amplifiers, a fan unit and a
  *        junction box, zip-tied bundles
- *   IV   top tier (Deadlock): an armored skirt, the mast's third section carrying a heavy Yagi array that steps round
- *        on a fixed schedule, armored panels, stacked amplifiers, a cooling rig, heavy armored cable and a cable reel.
+ *   IV   top tier (Deadlock): an armored skirt, the mast's third section carrying a heavy Yagi array that turns round smoothly
+ *        at a steady rate, armored panels, stacked amplifiers, a cooling rig, heavy armored cable and a cable reel.
  *        Grind shows as load: the amplifiers' heat glow builds and the fans run faster.
  */
 import * as THREE from 'three';
@@ -55,9 +55,6 @@ export class Jammer extends Tower3D {
   private fans: THREE.Object3D[] = [];
   private heat: THREE.MeshStandardMaterial;
   private yagi: THREE.Object3D | null = null;
-  private stepT = 0;
-  private stepFrom = 0;
-  private stepTo = 0;
   private grind = 0;
   private meter = 0;
   private ping = 14;
@@ -234,7 +231,7 @@ export class Jammer extends Tower3D {
         this.lenses.push(at(new THREE.Object3D(), 0, -ph * 0.2, 0.03, tilt));
       }
     }
-    // IV: the heavy Yagi array on a stepper head at the mast top; it steps round on a fixed schedule
+    // IV: the heavy Yagi array on a rotator head at the mast top; it turns round smoothly at a steady rate
     if (T === 4) {
       at(prism(8, 0.04, 0.05, GEN.armor), 0, mastTop, 0, r); // the rotator
       joint(at(ring8(0.041, 0.004, lit), 0, mastTop + 0.03, 0, r));
@@ -408,13 +405,8 @@ export class Jammer extends Tower3D {
     }
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
-    // the Yagi steps round on a fixed schedule: a short mechanical move every 1.6 s, never toward anything
-    if (this.yagi) {
-      this.stepT += dt;
-      if (this.stepT >= 1.6) { this.stepT = 0; this.stepFrom = this.stepTo; this.stepTo += 30 * D; }
-      const u = Math.min(1, this.stepT / 0.35), e = u * u * (3 - 2 * u);
-      this.yagi.rotation.y = this.stepFrom + (this.stepTo - this.stepFrom) * e;
-    }
+    // the Yagi turns round smoothly at one steady rate (about 12 s a turn), never toward anything
+    if (this.yagi) this.yagi.rotation.y += dt * 0.52;
     // the readout shows the latency it's inflicting on whatever is in the field
     const want = near ? 40 + 30 * this.tier + 700 * g : 12;
     this.ping += (want - this.ping) * Math.min(1, dt * 0.9);
