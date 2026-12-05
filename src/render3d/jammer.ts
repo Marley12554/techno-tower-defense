@@ -30,7 +30,7 @@ import { Tower3D } from './core';
 import { FALL_FS, FALL_VS, FIELD_FS, FIELD_VS } from './throttler';
 
 const D = Math.PI / 180;
-export const JAMMER_COL = new THREE.Color('#2ee6dc');
+export const JAMMER_COL = new THREE.Color('#0de8e7'); // the user's reference cyan (hue 179, no red: red tips cyan toward mint)
 const COL = JAMMER_COL;
 /** The octagon is this tower's shape: a slab of apothem w/2, flats square to the camera. Origin at bottom center. */
 const oct = (w: number, h: number, mat: THREE.Material) => prism(8, w / 2 / Math.cos(Math.PI / 8), h, mat);
@@ -384,7 +384,7 @@ export class Jammer extends Tower3D {
     this.pingShown = v;
     const c = this.pingCtx;
     c.fillStyle = '#071214'; c.fillRect(0, 0, 128, 48);
-    c.fillStyle = '#7ff5ee'; c.font = 'bold 34px monospace'; c.textBaseline = 'middle';
+    c.fillStyle = '#5ff0ef'; c.font = 'bold 34px monospace'; c.textBaseline = 'middle';
     c.fillText(String(v).padStart(3, ' '), 6, 26);
     c.font = 'bold 16px monospace'; c.fillStyle = '#3fbdb5'; c.fillText('ms', 92, 30);
     this.pingTex.needsUpdate = true;

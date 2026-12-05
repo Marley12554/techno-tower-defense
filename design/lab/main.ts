@@ -44,7 +44,7 @@ import { showCompromised } from './compromised';
 type Lineage = 'inspector' | 'throttler' | 'sandbox';
 const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean; stages: [Stage, string, string][] }> = {
   inspector: { label: 'INSPECTOR', color: '#46c8ff', redone: true, stages: [['mk1', 'INSPECTOR I', ''], ['mk2', 'INSPECTOR II', ''], ['mk3', 'INSPECTOR III', ''], ['mk4', 'INSPECTOR IV · PANOPTICON', '']] },
-  throttler: { label: 'JAMMER', color: '#2ee6dc', redone: true, stages: [['mk1', 'JAMMER I', ''], ['mk2', 'JAMMER II', ''], ['mk3', 'JAMMER III', ''], ['mk4', 'JAMMER IV · DEADLOCK', '']] },
+  throttler: { label: 'JAMMER', color: '#0de8e7', redone: true, stages: [['mk1', 'JAMMER I', ''], ['mk2', 'JAMMER II', ''], ['mk3', 'JAMMER III', ''], ['mk4', 'JAMMER IV · DEADLOCK', '']] },
   // branch tier IIs are apex tiers, built later with the Inspector and Throttler Mk IVs
   sandbox: { label: 'SANDBOX', color: '#35e0b2', redone: true, stages: [['mk1', 'SANDBOX I', ''], ['mk2', 'SANDBOX II', ''], ['cluster1', 'CLUSTER I', ''], ['cluster2', 'CLUSTER II · HIVE', ''], ['remote1', 'REMOTE I', ''], ['remote2', 'REMOTE II · BREACH', '']] },
 };
