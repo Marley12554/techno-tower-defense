@@ -30,7 +30,7 @@ import { Tower3D } from './core';
 import { FALL_FS, FALL_VS, FIELD_FS, FIELD_VS } from './throttler';
 
 const D = Math.PI / 180;
-export const JAMMER_COL = new THREE.Color('#0de8e7'); // the user's reference cyan (hue 179, no red: red tips cyan toward mint)
+export const JAMMER_COL = new THREE.Color('#00fff0'); // aqua, the user's pick: fully saturated, no red (red tips cyan toward mint)
 const COL = JAMMER_COL;
 /** The octagon is this tower's shape: a slab of apothem w/2, flats square to the camera. Origin at bottom center. */
 const oct = (w: number, h: number, mat: THREE.Material) => prism(8, w / 2 / Math.cos(Math.PI / 8), h, mat);
@@ -76,8 +76,8 @@ export class Jammer extends Tower3D {
     this.amplifies = T >= 3;
     // always on, so its lights hold one level (they don't react to hostiles), bright enough to bloom like the
     // Inspector's lit strips; only the amplifiers' heat glow rises, with load
-    const inlay = this.addGlow(COL, 1.4, 1.4);
-    const lit = this.addGlow(COL, 1.9, 1.9);
+    const inlay = this.addGlow(COL, 1.25, 1.25);
+    const lit = this.addGlow(COL, 1.6, 1.6);
     this.heat = this.addGlow(COL, 0.6, 0.9);
     this.base(COL, [0.45, 0.6, 0.7, 0.8][T - 1], [0.32, 0.4, 0.44, 0.46][T - 1]);
     this.range = [1.7, 2.0, 2.3, 2.5][T - 1];
@@ -350,9 +350,10 @@ export class Jammer extends Tower3D {
     /* ------------------------------------------------- interference rings */
     // soft rings roll out from the crown at a fixed tempo, always: it's simply running
     this.ringY = (T === 1 ? crownY + 0.08 : mastTop - 0.06);
-    const rg = new THREE.RingGeometry(0.96, 1, 48); rg.rotateX(-Math.PI / 2);
+    const rg = new THREE.RingGeometry(0.975, 1, 64); rg.rotateX(-Math.PI / 2); // a thin band: bright, not a wide wash
     for (let k = 0; k < 2; k++) {
-      const mat = new THREE.MeshBasicMaterial({ color: COL.clone(), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      // drawn brighter than white so they pass the bloom threshold and glow like the lit parts
+      const mat = new THREE.MeshBasicMaterial({ color: COL.clone().multiplyScalar(1.5), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
       const m = at(new THREE.Mesh(rg, mat), 0, this.ringY, 0, r); m.renderOrder = 2;
       this.rings.push({ m, mat, t: k * 1.2 });
     }
@@ -403,7 +404,7 @@ export class Jammer extends Tower3D {
       rg.t = (rg.t + dt) % 2.4;
       const u = rg.t / 2.4, rad = 0.12 + u * this.range * 0.55;
       rg.m.scale.setScalar(rad);
-      rg.mat.opacity = 0.16 * (1 - u) * (u < 0.08 ? u / 0.08 : 1);
+      rg.mat.opacity = 0.75 * Math.pow(1 - u, 1.6) * (u < 0.08 ? u / 0.08 : 1); // glows bright near the crown, fades as it rolls out
     }
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
