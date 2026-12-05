@@ -14,7 +14,8 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildTower, type FireEvent, type Stage } from '../../src/render3d/towers';
 import { DeadlockGovernor, DeadlockHourglass } from '../../src/render3d/deadlock-concepts';
 import { ThrottlerHourglass } from '../../src/render3d/hourglass';
-import { Jammer } from '../../src/render3d/jammer';
+import { Jammer, JAMMER_COL } from '../../src/render3d/jammer';
+{ const j = new URLSearchParams(location.search).get('jcol'); if (j && /^[0-9a-f]{6}$/i.test(j)) JAMMER_COL.set('#' + j); } // ?jcol=00e5ff: try a Jammer shade
 import { ThrottlerR10 } from '../../src/render3d/legacy/r10-throttler';
 import { ThrottlerR11 } from '../../src/render3d/legacy/r11-throttler';
 import { SandboxR10 } from '../../src/render3d/legacy/r10-sandbox';
