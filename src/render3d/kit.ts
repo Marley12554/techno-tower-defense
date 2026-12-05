@@ -179,7 +179,8 @@ export function findClipping(root: THREE.Object3D, frac = 0.18): string[] {
     if (!m.isMesh || !m.castShadow || m.userData.joint || (o.parent && o.parent.userData.joint)) return;
     const b = new THREE.Box3().setFromObject(m);
     b.getSize(size);
-    items.push({ name: m.name || m.geometry.type.replace('Geometry', ''), box: b, vol: Math.max(1e-9, size.x * size.y * size.z) });
+    const c = b.getCenter(new THREE.Vector3()).sub(new THREE.Vector3().setFromMatrixPosition(root.matrixWorld));
+    items.push({ name: `${m.name || m.geometry.type.replace('Geometry', '')}@(${c.x.toFixed(2)},${c.y.toFixed(2)},${c.z.toFixed(2)})`, box: b, vol: Math.max(1e-9, size.x * size.y * size.z) });
   });
   const out: string[] = [];
   const inter = new THREE.Box3();
@@ -189,6 +190,62 @@ export function findClipping(root: THREE.Object3D, frac = 0.18): string[] {
     inter.copy(a.box).intersect(b.box).getSize(size);
     const v = size.x * size.y * size.z;
     if (v / Math.min(a.vol, b.vol) > frac) out.push(`${a.name} x ${b.name} (${Math.round((100 * v) / Math.min(a.vol, b.vol))}%)`);
+  }
+  return out;
+}
+
+/**
+ * Finds floating parts. Every solid mesh must connect, through a chain of parts that really touch, to one resting
+ * on the ground; and every cable (a mesh with `userData.ends`, its two end points in world space) must land on
+ * something at both ends. Two parts touch when a vertex of one lies within `gap` of the other's own (oriented)
+ * bounding box, which is far tighter than comparing world boxes. Effects (transparent or additive materials) and
+ * parts tagged `userData.float` (held by energy on purpose) are skipped.
+ */
+export function findFloating(root: THREE.Object3D, gap = 0.004): string[] {
+  root.updateWorldMatrix(true, true);
+  const rootPos = new THREE.Vector3().setFromMatrixPosition(root.matrixWorld);
+  type Item = { m: THREE.Mesh; name: string; world: THREE.Box3; local: THREE.Box3; inv: THREE.Matrix4; pts: THREE.Vector3[]; c: THREE.Vector3 };
+  const items: Item[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.visible) return;
+    let p: THREE.Object3D | null = m, hidden = false, tagged = false;
+    while (p) { if (!p.visible) hidden = true; if (p.userData.float) tagged = true; if (p === root) break; p = p.parent; }
+    if (hidden || tagged) return;
+    const mat = m.material as THREE.Material;
+    if (Array.isArray(mat) || mat.transparent || mat.blending === THREE.AdditiveBlending) return;
+    const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox();
+    const pos = g.getAttribute('position'); if (!pos) return;
+    // sample across the surfaces, not just the corners: a plain column has vertices only at its two ends
+    const idx = g.getIndex(), nTri = (idx ? idx.count : pos.count) / 3, stride = Math.max(1, Math.floor(nTri / 260));
+    const pts: THREE.Vector3[] = [], A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+    const vi = (k: number) => (idx ? idx.getX(k) : k);
+    for (let t = 0; t < nTri; t += stride) {
+      A.fromBufferAttribute(pos, vi(3 * t)); B.fromBufferAttribute(pos, vi(3 * t + 1)); C.fromBufferAttribute(pos, vi(3 * t + 2));
+      for (const [u, v] of [[0, 0], [1, 0], [0, 1], [0.5, 0], [0, 0.5], [0.5, 0.5], [1 / 3, 1 / 3], [0.25, 0], [0.75, 0], [0, 0.25], [0, 0.75], [0.25, 0.75], [0.75, 0.25]]) {
+        pts.push(new THREE.Vector3().copy(A).multiplyScalar(1 - u - v).addScaledVector(B, u).addScaledVector(C, v).applyMatrix4(m.matrixWorld));
+      }
+    }
+    const world = new THREE.Box3().setFromObject(m);
+    items.push({ m, name: m.name || g.type.replace('Geometry', ''), world, local: g.boundingBox!.clone().expandByScalar(gap), inv: m.matrixWorld.clone().invert(), pts, c: world.getCenter(new THREE.Vector3()).sub(rootPos) });
+  });
+  const tmp = new THREE.Vector3();
+  const inside = (p: THREE.Vector3, it: Item) => it.local.containsPoint(tmp.copy(p).applyMatrix4(it.inv));
+  const touch = (a: Item, b: Item) => a.world.clone().expandByScalar(gap).intersectsBox(b.world) && (a.pts.some((p) => inside(p, b)) || b.pts.some((p) => inside(p, a)));
+  // cables never hold anything up: they only have to land on something at both ends (checked below)
+  const isCable = items.map((it) => !!it.m.userData.ends);
+  const reached = items.map((it, i) => !isCable[i] && it.world.min.y - rootPos.y <= 0.02);
+  const queue = reached.flatMap((r, i) => (r ? [i] : []));
+  while (queue.length) {
+    const i = queue.pop()!;
+    for (let j = 0; j < items.length; j++) if (!reached[j] && !isCable[j] && touch(items[i], items[j])) { reached[j] = true; queue.push(j); }
+  }
+  const out = items.flatMap((it, i) => (reached[i] || isCable[i] ? [] : [`${it.name} @ (${it.c.x.toFixed(2)}, ${it.c.y.toFixed(2)}, ${it.c.z.toFixed(2)})`]));
+  for (const it of items) { // cables must land on something at both ends
+    const ends0 = it.m.userData.ends as THREE.Vector3[] | undefined;
+    if (!ends0) continue;
+    const ends = ends0.map((e) => e.clone().applyMatrix4(it.m.matrixWorld)); // recorded in the cable's own frame
+    ends.forEach((e, k) => { if (!items.some((o) => o !== it && inside(e, o))) out.push(`${it.name} end ${k} hangs @ (${(e.x - rootPos.x).toFixed(2)}, ${(e.y - rootPos.y).toFixed(2)}, ${(e.z - rootPos.z).toFixed(2)})`); });
   }
   return out;
 }
