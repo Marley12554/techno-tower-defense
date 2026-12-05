@@ -117,8 +117,8 @@ abstract class Blockout extends Tower3D {
   protected t = 0;
   constructor(dims: 3 | 4 = 4) {
     super();
-    this.inlay = this.addGlow(ROLE.area, 0.4, 1.2);
-    this.emit = this.addGlow(ROLE.area, 0.8, 2.0);
+    this.inlay = this.addGlow(ROLE.area, 1.2, 1.8); // bright enough to bloom, like the Inspector's lit strips
+    this.emit = this.addGlow(ROLE.area, 2.0, 2.8);
     this.base(ROLE.area, 0.72, 0.42);
     this.range = 4.5;
     this.cell = new Tesseract(ROLE.area, CELL, dims);
@@ -402,7 +402,7 @@ export class SandboxMortar extends Blockout {
   private hiveTop = 0;
   private ports: THREE.Vector3[] = [];
   private coilMat = driven(0.12);
-  private capMat = driven(0.3);
+  private capMat = driven(0.6);
   private muzzle = 0;
   constructor(readonly stage: MortarStage) {
     super(stage === 'mk1' ? 3 : 4);
@@ -570,7 +570,7 @@ export class SandboxMortar extends Blockout {
     const prev = this.cycle(dt, 6, [2.8], this.ready);
     const t = this.t, c = this.cell;
     this.loader!.set(window4(t, 1.0, 1.8, 2.2, 2.8));
-    this.capMat.emissiveIntensity = t < 2.8 ? 0.3 + 1.6 * ease(t / 2.8) : 0.3 + 1.6 * (1 - ease((t - 2.8) / 0.3));
+    this.capMat.emissiveIntensity = t < 2.8 ? 0.6 + 1.6 * ease(t / 2.8) : 0.6 + 1.6 * (1 - ease((t - 2.8) / 0.3));
     this.coilMat.emissiveIntensity = 0.12 + 1.5 * window4(t, 2.0, 2.8, 2.8, 3.4);
     c.group.visible = t < 2.2 || (t >= 2.8 && t < 3.25);
     if (t < 1.8) { // built in the cradle, then carried over
@@ -624,7 +624,7 @@ export class SandboxMortar extends Blockout {
       else { cube.position.copy(port).add(new THREE.Vector3(0, 0, ((t - F) / 0.45) * 0.6)); cube.scale.setScalar(0.7); }
     });
     this.coilMat.emissiveIntensity = 0.12 + 1.5 * window4(t, F - 0.6, F, F, F + 0.6);
-    this.capMat.emissiveIntensity = t < F ? 0.3 + 1.6 * ease(t / F) : 0.3 + 1.6 * Math.max(0, 1 - (t - F) / 0.3);
+    this.capMat.emissiveIntensity = t < F ? 0.6 + 1.6 * ease(t / F) : 0.6 + 1.6 * Math.max(0, 1 - (t - F) / 0.3);
     if (prev < F && this.t >= F) this.kick = 0.04;
     this.spin(dt, t < 1.7 ? 1 : 2);
   }
@@ -657,7 +657,7 @@ export class SandboxMortar extends Blockout {
     let coilU = 0, capU = 1;
     for (const f of fires) { coilU = Math.max(coilU, window4(t, f - 0.6, f, f, f + 0.6)); if (t >= f && t < f + 0.4) capU = 0; }
     this.coilMat.emissiveIntensity = 0.12 + 1.5 * coilU;
-    this.capMat.emissiveIntensity = 0.3 + 1.6 * capU * Math.min(1, t / 1.5);
+    this.capMat.emissiveIntensity = 0.6 + 1.6 * capU * Math.min(1, t / 1.5);
     for (const f of fires) if (prev < f && this.t >= f) this.kick = 0.04;
     this.spin(dt, t < 0.9 ? 1 : 2);
   }
@@ -690,7 +690,7 @@ export class RemoteRailgun extends Blockout {
   private drum = new THREE.Group();
   private beams: THREE.Object3D[] = [];
   private coils: { mat: THREE.MeshStandardMaterial; z: number }[] = [];
-  private capMat = driven(0.3);
+  private capMat = driven(0.6);
   private arc: THREE.Mesh;
   private fly = 0;
   private END: number;
@@ -894,7 +894,7 @@ export class RemoteRailgun extends Blockout {
     // muzzle, arming each coil as it reaches it; on the shot it all dumps into the cell: the coils fire one after
     // another as it passes them, current arcs behind it, and the barrel is left dark to refill
     const ch = t < fireAt ? ease(t / fireAt) : Math.max(0, 1 - (t - fireAt) / 0.25);
-    this.capMat.emissiveIntensity = 0.3 + 1.6 * ch;
+    this.capMat.emissiveIntensity = 0.6 + 1.6 * ch;
     this.railMat.emissiveIntensity = 0.12 + 0.45 * ch;
     const z0 = -0.1, span = this.END - z0;
     const ft = t - fireAt, flying = ft >= 0 && ft < 0.32;

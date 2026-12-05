@@ -74,9 +74,11 @@ export class Jammer extends Tower3D {
     super();
     const T = tier, r = this.root;
     this.amplifies = T >= 3;
-    const inlay = this.addGlow(COL, 0.35, 1.0);
-    const lit = this.addGlow(COL, 0.5, 1.4);
-    this.heat = this.addGlow(COL, 0.25, 0.6);
+    // always on, so its lights hold one level (they don't react to hostiles), bright enough to bloom like the
+    // Inspector's lit strips; only the amplifiers' heat glow rises, with load
+    const inlay = this.addGlow(COL, 1.4, 1.4);
+    const lit = this.addGlow(COL, 1.9, 1.9);
+    this.heat = this.addGlow(COL, 0.6, 0.9);
     this.base(COL, [0.45, 0.6, 0.7, 0.8][T - 1], [0.32, 0.4, 0.44, 0.46][T - 1]);
     this.range = [1.7, 2.0, 2.3, 2.5][T - 1];
 
