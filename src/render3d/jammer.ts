@@ -3,8 +3,9 @@
  * lag, the player's own traffic included. Aqua.
  *
  * Personality (user): none, on purpose. A passive sentry running its program: always on, never turning toward
- * anything. Its activity shows as voice-style waveforms connecting its antennas (round 48), murmuring idle and spiking
- * with traffic, and on the traffic it's jamming (hitches, tears, a split-off ghost). Nothing on the ground.
+ * anything. Its activity shows as waveforms (round 49): one laid round its range on the ground, always on, and from III
+ * one between each pair of whips; they murmur idle and spike with traffic. And on the traffic it's jamming (hitches,
+ * tears, a split-off ghost).
  *
  * Body: a lattice radio mast (three legs, cross bracing, open) with a cabinet at its foot. The structure is true; the
  * mess lives in the gear and cabling.
@@ -22,8 +23,9 @@
  *             bent), the lamp on the pipe / II knee-braced arms, straight whips with loading coils, a short omni with
  *             the lamp on its tip / III a lit frame ring joining the arm ends, sleeved whips with lit tips, a taller
  *             omni with lit rings / IV armored arms and mounts, a rotator turning a Yagi, the omni above it, a beacon
- *   waves     voice-style waveforms connecting the whips: I one, coarse and sagging / II three / III taller, denser,
- *             a second interleaved layer / IV a third layer, a quicker beat.
+ *   waves     the range waveform on the ground at every tier, denser and taller each tier (I sags on a slow swell) /
+ *             between the whips from III (antennas activated), IV taller, denser, two layered voices. II's loading
+ *             coils light up instead.
  *   panels, cabinet, brick, amps, cables: as round 45-46, refitted to each tier's mast.
  * Grind (IV) shows as load: the amps' heat glow builds, the fans spin faster, the ping readout climbs, the waves run louder and quicker.
  *
@@ -68,6 +70,7 @@ const GALV = new THREE.MeshStandardMaterial({ color: '#b3bdc7', metalness: 0.3, 
 /** Radome: pale fiberglass over the panels, whips and the omni. */
 const GLASSFIBER = new THREE.MeshStandardMaterial({ color: '#9aa6b2', metalness: 0.05, roughness: 0.5 });
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const _p = new THREE.Vector3();
 
 /** A cable from a to b that sags under its own weight by `droop`; its ends are recorded for the floating check. */
 function cable(a: THREE.Vector3, b: THREE.Vector3, droop: number, r: number, mat: THREE.Material, push?: THREE.Vector3): THREE.Mesh {
@@ -80,69 +83,108 @@ function cable(a: THREE.Vector3, b: THREE.Vector3, droop: number, r: number, mat
 }
 
 /* -------------------------------------------------------------------- waves */
-// A voice-style waveform connecting two whips (user, round 48: "VOCAL WAVES", clean and smooth, not electricity or a
-// sine): an upright ribbon (a curtain hung between the whips, so the bars stand vertical like the antennas) holding a
-// row of bars round a bright center line. It sits in place, it doesn't travel (user). The bars stand still and only
-// their heights change, smoothly, every frame (no re-rolls, so it never reads as low-fps particles). Idle it murmurs:
-// low, gentle noise. With traffic in range it spikes: the bars jump on faster beats, loudest where a slowly morphing
-// profile peaks, and it rises with how much traffic it's jamming. Extra layers are interleaved bars in a bluer
-// shade, like an overlaid second voice.
-const WAVE_VS = `uniform vec3 uA; uniform vec3 uB; uniform float uW; varying vec2 vUv;
-  void main(){
-    vec3 p = mix(uA, uB, position.x); p.y += position.y * uW;          // an upright curtain between the whips
-    vUv = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-  }`;
-const WAVE_FS = `uniform vec3 uColor; uniform vec3 uColor2; uniform float uT; uniform float uSeed; uniform float uBars; uniform float uAmp;
-  uniform float uStr; uniform float uLayers; uniform float uPh; uniform float uLevel;
-  varying vec2 vUv;
+// A real waveform (user, round 48-49: "VOCAL WAVES"; "don't try to mimic one, BE one"): dense, thin vertical lines,
+// symmetric round a bright center line, each line's height jagged against its neighbors like audio samples, gathered
+// into louder passages, the tips fading, colored in a cool gradient along its length (aqua, blue, a touch of
+// violet). It sits in place (user): no line moves sideways; heights change smoothly every frame. Idle it murmurs
+// (low, jagged noise); with traffic it spikes and reacts. Used twice: hung between the whips (III on), and laid round
+// the range on the ground (every tier, always on).
+const WAVE_LIB = `
   float h11(float n){ return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
   float sn(float x){ float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(h11(i), h11(i + 1.0), f); }
-  // one layer of bars: returns brightness, and how far up its bar this pixel is (for the color)
-  vec2 bars(float x, float y, float N, float shift, float seed, float amp){
-    float u = x * N - shift, k = floor(u), c = (k + 0.5 + shift) / N;
-    if (c <= 0.0 || c >= 1.0) return vec2(0.0);
-    float pin = pow(sin(3.14159 * c), 0.7);
-    // each bar rises and falls in place on its own beats (uPh is a clock that runs faster when the tower is busy)
-    float b1 = 0.5 + 0.5 * sin(uPh * (1.4 + 2.0 * h11(k * 1.73 + seed * 9.1)) + 6.2832 * h11(k * 3.1 + seed));
-    float b2 = 0.5 + 0.5 * sin(uPh * (3.1 + 3.3 * h11(k * 5.7 + seed)) + 6.2832 * h11(k * 2.3 + seed * 2.0));
-    // where along the band it's loud: a profile that morphs in place between two shapes (it never travels)
-    float env = mix(sn(c * 3.4 + seed * 11.0), sn(c * 3.4 + seed * 11.0 + 17.0), 0.5 + 0.5 * sin(uPh * 0.35 + seed));
-    float idle = 0.12 + 0.16 * b1;                          // idle: low, gentle noise
-    float spike = env * env * (0.15 + 0.85 * pow(b1 * b2, 0.7)); // active: peaky spikes, a few tall among many short
-    float h = pin * amp * min(1.0, idle + uLevel * (0.08 + 1.1 * spike));
-    float pxx = fwidth(u), py = fwidth(y);
-    float dx = abs(fract(u) - 0.5), bw = max(0.22, pxx * 0.55);
-    float cov = 1.0 - smoothstep(bw - pxx * 0.5, bw + pxx * 0.5, dx);
+  // a value that drifts smoothly from one random level to the next, out of step with its neighbors
+  float tn(float k, float t){ float s = t + h11(k * 7.13) * 9.0, i = floor(s), f = fract(s); f = f * f * (3.0 - 2.0 * f);
+    return mix(h11(k * 1.37 + i * 17.17), h11(k * 1.37 + (i + 1.0) * 17.17), f); }
+  // loud passages along the wave: a profile that slowly morphs into the next (it never travels)
+  float prof(float c, float clock, float seed){ float s = clock * 0.22 + seed, i = floor(s), f = fract(s); f = f * f * (3.0 - 2.0 * f);
+    float a = sn(c * 5.0 + i * 13.1) * 0.75 + sn(c * 13.0 + i * 7.7) * 0.25;
+    float b = sn(c * 5.0 + (i + 1.0) * 13.1) * 0.75 + sn(c * 13.0 + (i + 1.0) * 7.7) * 0.25;
+    return mix(a, b, f); }
+  // one line's height, 0..1: idle murmur, or speech when busy
+  float lineH(float k, float c, float clock, float level, float seed){
+    float j = tn(k + seed * 101.0, clock * (2.2 + 2.8 * level));
+    float j2 = tn(k * 3.1 + seed * 57.0, clock * (3.5 + 3.0 * level));
+    float idle = 0.05 + 0.4 * j * (0.35 + 0.65 * j2);
+    float e = prof(c, clock, seed); e = smoothstep(0.25, 0.95, e);
+    float speech = e * (0.2 + 0.8 * j * j2 * 1.6);
+    return min(1.0, mix(idle, idle * 0.6 + speech, level));
+  }
+  vec3 pal(float s){
+    vec3 v = vec3(0.42, 0.36, 1.0), b = vec3(0.16, 0.5, 1.0), a = vec3(0.0, 0.88, 1.0), m = vec3(0.25, 1.0, 0.88);
+    return s < 0.3 ? mix(v, b, s / 0.3) : s < 0.65 ? mix(b, a, (s - 0.3) / 0.35) : mix(a, m, (s - 0.65) / 0.35 * 0.5);
+  }
+  // u: position in lines (continuous); pxu: lines per pixel; y: -1..1 across the wave; py: y per pixel
+  vec3 wave(float u, float pxu, float y, float py, float N, float pin, float clock, float level, float seed, float cs, float lineK, float haloK){
+    float k = floor(u), c = (k + 0.5) / N;
+    float h = pin * lineH(k, c, clock, level, seed);
+    float bw = 0.17, d = abs(fract(u) - 0.5);
+    float cov = 1.0 - smoothstep(bw - pxu * 0.5, bw + pxu * 0.5, d);
+    cov = mix(cov, 0.4, smoothstep(0.3, 0.6, pxu));                 // lines closer than ~2px blend into a fill
     float ay = abs(y), hh = max(h, py);
     float vert = 1.0 - smoothstep(hh - py, hh + py, ay);
-    float fade = mix(1.0, 0.45, clamp(ay / hh, 0.0, 1.0));
-    return vec2(cov * vert * fade, clamp(ay / hh, 0.0, 1.0));
-  }
+    float fade = mix(1.0, 0.3, clamp(ay / hh, 0.0, 1.0));
+    vec3 col = pal(clamp(sn(c * cs + seed * 3.0) * 1.15 - 0.05, 0.0, 1.0));
+    float lw = max(0.02, py * 0.6);
+    float line = (1.0 - smoothstep(lw, lw + py * 1.5, ay)) * pin;
+    float halo = exp(-ay * ay / 0.06) * haloK * pin * (0.4 + h);
+    return col * (cov * vert * fade * 1.25 + halo + line * lineK);
+  }`;
+
+// between two whips: an upright ribbon (a curtain hung between them, so the lines stand vertical like the antennas)
+const WAVE_VS = `uniform vec3 uA; uniform vec3 uB; uniform float uW; varying vec2 vUv;
+  void main(){
+    vec3 p = mix(uA, uB, position.x); p.y += position.y * uW;
+    vUv = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }`;
+const WAVE_FS = `uniform float uClock; uniform float uLevel; uniform float uSeed; uniform float uBars; uniform float uStr; uniform float uLayers;
+  varying vec2 vUv;
+  ${WAVE_LIB}
   void main(){
     float x = vUv.x, y = vUv.y, py = fwidth(y);
-    vec2 a = bars(x, y, uBars, 0.0, uSeed, uAmp);
-    vec3 col = mix(uColor, uColor2, a.y * 0.6) * a.x;
-    if (uLayers > 1.5) { vec2 b = bars(x, y, uBars, 0.5, uSeed + 3.7, uAmp * 0.8); col += mix(uColor2, uColor, 0.25) * b.x * 0.5; }
-    if (uLayers > 2.5) { vec2 b = bars(x, y, uBars * 0.5, 0.25, uSeed + 7.3, uAmp * 1.1); col += uColor2 * b.x * 0.25; }
-    float pin = pow(sin(3.14159 * x), 0.5);
-    float cw = max(0.03, py * 0.6);
-    float line = (1.0 - smoothstep(cw, cw + py * 1.5, abs(y))) * pin;
-    col += uColor * line * 0.7;
+    float u = x * uBars, pxu = fwidth(u);
+    float pin = pow(sin(3.14159 * x), 0.6);
+    vec3 col = wave(u, pxu, y, py, uBars, pin, uClock, uLevel, uSeed, 2.0, 0.5, 0.1);
+    if (uLayers > 1.5) { float u2 = x * uBars * 1.37 + 0.31; col += 0.45 * wave(u2, fwidth(u2), y, py, uBars * 1.37, pin, uClock * 1.1, uLevel, uSeed + 4.1, 2.6, 0.0, 0.0); }
     gl_FragColor = vec4(col * uStr, 1.0);
   }`;
 const WAVE_GEO = (() => { const g = new THREE.PlaneGeometry(1, 2, 1, 1); g.translate(0.5, 0, 0); return g; })();
-type WaveU = { uA: { value: THREE.Vector3 }; uB: { value: THREE.Vector3 }; uW: { value: number }; uColor: { value: THREE.Color }; uColor2: { value: THREE.Color }; uT: { value: number }; uSeed: { value: number }; uBars: { value: number }; uAmp: { value: number }; uStr: { value: number }; uLayers: { value: number }; uPh: { value: number }; uLevel: { value: number } };
-type WaveLook = { w: number; bars: number; amp: number; str: number; layers: number; speed: number };
-function wave(a: THREE.Vector3, b: THREE.Vector3, o: WaveLook & { seed: number }): { m: THREE.Mesh; u: WaveU } {
+type WaveU = { uA: { value: THREE.Vector3 }; uB: { value: THREE.Vector3 }; uW: { value: number }; uClock: { value: number }; uLevel: { value: number }; uSeed: { value: number }; uBars: { value: number }; uStr: { value: number }; uLayers: { value: number } };
+function waveBand(a: THREE.Vector3, b: THREE.Vector3, o: { w: number; bars: number; str: number; layers: number; seed: number }): { m: THREE.Mesh; u: WaveU } {
   const u: WaveU = {
-    uA: { value: a.clone() }, uB: { value: b.clone() }, uW: { value: o.w }, uColor: { value: COL.clone().multiplyScalar(1.5) },
-    uColor2: { value: new THREE.Color('#3f8cff').multiplyScalar(1.3) }, uT: { value: 0 }, uSeed: { value: o.seed }, uBars: { value: o.bars },
-    uAmp: { value: o.amp }, uStr: { value: o.str }, uLayers: { value: o.layers }, uPh: { value: o.seed * 3 }, uLevel: { value: 0 },
+    uA: { value: a.clone() }, uB: { value: b.clone() }, uW: { value: o.w }, uClock: { value: o.seed * 5 }, uLevel: { value: 0 },
+    uSeed: { value: o.seed }, uBars: { value: o.bars }, uStr: { value: o.str }, uLayers: { value: o.layers },
   };
   const mat = new THREE.ShaderMaterial({ uniforms: u, vertexShader: WAVE_VS, fragmentShader: WAVE_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
   const m = new THREE.Mesh(WAVE_GEO, mat); m.frustumCulled = false; m.renderOrder = 3;
   return { m, u };
 }
+
+// round the range, on the ground: the center line is the range itself; the lines stand out across it, radially.
+// Lines facing a packet it's jamming spike hardest. A faint tint inside shows the area it covers.
+const MAX_HITS = 8;
+const RING_FS = `uniform float uClock; uniform float uLevel; uniform float uSeed; uniform float uR; uniform float uH; uniform float uSpace; uniform float uStr;
+  uniform float uN; uniform vec3 uHit[${MAX_HITS}];
+  varying vec2 vP;
+  ${WAVE_LIB}
+  void main(){
+    float d = length(vP), ang = atan(vP.y, vP.x);
+    float N = floor(6.2832 * uR / uSpace);
+    float u = (ang / 6.2832 + 0.5) * N;
+    float pxw = length(fwidth(vP)), pxu = pxw / (6.2832 * d / N);
+    float y = (d - uR) / uH, py = pxw / uH;
+    float c = (floor(u) + 0.5) / N, ca = (c - 0.5) * 6.2832;
+    float boost = 0.0;
+    for (int i = 0; i < ${MAX_HITS}; i++) {
+      if (float(i) >= uN) break;
+      float dd = abs(mod(ca - uHit[i].x + 3.14159, 6.2832) - 3.14159);
+      boost = max(boost, uHit[i].y * exp(-dd * dd / 0.09));
+    }
+    float lv = clamp(max(uLevel * 0.5, boost), 0.0, 1.0);
+    vec3 col = wave(u, pxu, y, py, N, 1.0, uClock, lv, uSeed, 7.0, 0.3, 0.03);
+    float fill = smoothstep(uR * 0.35, uR, d) * (1.0 - smoothstep(uR - uH * 0.3, uR, d)) * 0.035;
+    gl_FragColor = vec4((col + vec3(0.0, 0.85, 1.0) * fill) * uStr, 1.0);
+  }`;
+type RingU = { uClock: { value: number }; uLevel: { value: number }; uSeed: { value: number }; uR: { value: number }; uH: { value: number }; uSpace: { value: number }; uStr: { value: number }; uN: { value: number }; uHit: { value: THREE.Vector3[] } };
 
 export class Jammer extends Tower3D {
   readonly amplifies: boolean;
@@ -157,8 +199,8 @@ export class Jammer extends Tower3D {
   private pingTex!: THREE.CanvasTexture;
   private pingCtx!: CanvasRenderingContext2D;
   private waves: WaveU[] = [];
-  private waveAmp: number[] = [];
-  private waveSpeed: number[] = [];
+  private ring!: RingU;
+  private clock = 0;
   private sput = 1;
   private level = 0;
 
@@ -306,6 +348,7 @@ export class Jammer extends Tower3D {
       const len = whipLen[i], wr = T === 1 ? 0.0045 : 0.0055;
       at(cyl(wr, len, GEN.gunmetalDark, 8), 0, 0, 0, shaft);
       if (T >= 2) { joint(at(cyl(wr + 0.0035, 0.026, GEN.gunmetal, 10), 0, 0, 0, shaft)); joint(at(cyl(wr + 0.006, 0.024, GEN.trim, 12), 0, len * 0.42, 0, shaft)); } // ferrule, loading coil
+      if (T >= 2) joint(at(cyl(wr + 0.0068, 0.007, inlay, 12), 0, len * 0.42 + 0.0085, 0, shaft)); // the coil's winding, lit (energized, II on)
       if (T >= 3) joint(at(cyl(wr + 0.0025, len * 0.34, GLASSFIBER, 10), 0, 0.026, 0, shaft)); // fiberglass sleeve
       joint(at(new THREE.Mesh(new THREE.SphereGeometry(wr + 0.003, 10, 8), T >= 3 ? lit : GEN.trim), 0, len, 0, shaft));
       shaft.updateMatrixWorld(true);
@@ -562,23 +605,35 @@ export class Jammer extends Tower3D {
     }
 
     /* ------------------------------------------- waves between the whips */
-    // A voice-style waveform connecting each pair of whips (user, round 48), maturing each tier: I one, short and
-    // coarse, sagging on a slow swell (cheap gear) / II three, steadier / III taller, denser, a second voice
-    // interleaved / IV taller again, a third, deeper layer, a quicker beat.
-    // Nothing on the ground (user, round 48: the static field read as a pointless particle projection): the broadcast
-    // shows at the antennas and on the traffic it jams. The range is drawn only when selected or being placed (game UI).
-    const at3 = (i: number, f: number) => tips[i].base.clone().addScaledVector(tips[i].dir, tips[i].len * f);
-    const pairs = T === 1 ? [[0, 1]] : [[0, 1], [1, 2], [2, 0]];
-    const look: WaveLook = [
-      { w: 0.04, bars: 9, amp: 0.85, str: 0.75, layers: 1, speed: 0.45 },
-      { w: 0.05, bars: 12, amp: 0.9, str: 0.8, layers: 1, speed: 0.55 },
-      { w: 0.056, bars: 14, amp: 0.92, str: 0.8, layers: 2, speed: 0.6 },
-      { w: 0.062, bars: 16, amp: 0.95, str: 0.8, layers: 3, speed: 0.7 },
-    ][T - 1];
-    let seed = 0.37;
-    for (const [i, j] of pairs) {
-      const s = wave(at3(i, 0.62), at3(j, 0.62), { ...look, seed: (seed += 1.618) });
-      r.add(s.m); this.waves.push(s.u); this.waveAmp.push(look.amp); this.waveSpeed.push(look.speed);
+    // III on, when the antennas are activated (user, round 49: I and II carry none). III three, IV taller, denser and
+    // two layered voices.
+    if (T >= 3) {
+      const at3 = (i: number, f: number) => tips[i].base.clone().addScaledVector(tips[i].dir, tips[i].len * f);
+      const look = T === 3 ? { w: 0.056, bars: 56, str: 1.05, layers: 1 } : { w: 0.064, bars: 76, str: 1.05, layers: 2 };
+      let seed = 0.37;
+      for (const [i, j] of [[0, 1], [1, 2], [2, 0]]) {
+        const s = waveBand(at3(i, 0.62), at3(j, 0.62), { ...look, seed: (seed += 1.618) });
+        r.add(s.m); this.waves.push(s.u);
+      }
+    }
+
+    /* ------------------------------------------- the range: a waveform on the ground */
+    // Always on (user, round 49: the range must always show). Its center line is the range; the lines murmur idle and
+    // spike toward the packets it's jamming. Denser and taller each tier; a faint tint inside.
+    {
+      const H = [0.15, 0.17, 0.19, 0.21][T - 1], S = this.range + H + 0.05;
+      this.ring = {
+        uClock: { value: 0 }, uLevel: { value: 0 }, uSeed: { value: 2.3 + T }, uR: { value: this.range }, uH: { value: H },
+        uSpace: { value: [0.07, 0.058, 0.048, 0.04][T - 1] }, uStr: { value: [0.5, 0.52, 0.55, 0.55][T - 1] }, uN: { value: 0 },
+        uHit: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector3()) },
+      };
+      const g = new THREE.PlaneGeometry(2 * S, 2 * S); g.rotateX(-Math.PI / 2);
+      const mat = new THREE.ShaderMaterial({
+        uniforms: this.ring,
+        vertexShader: 'varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: RING_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      const m = at(new THREE.Mesh(g, mat), 0, 0.006, 0, r); m.renderOrder = 2;
     }
   }
 
@@ -604,11 +659,16 @@ export class Jammer extends Tower3D {
     const want = Math.min(1, targets.length * 0.45);
     this.level += (want - this.level) * Math.min(1, dt * (want > this.level ? 5 : 1.2));
     // tier I is cheap gear: its signal sags on a slow, uneven swell (never a flicker)
-    if (this.tier === 1) { const s = Math.sin(t * 0.9) * 0.6 + Math.sin(t * 2.3 + 1.1) * 0.4; this.sput = 0.45 + 0.55 * THREE.MathUtils.smoothstep(s, -0.6, 0.4); }
-    for (let i = 0; i < this.waves.length; i++) {
-      const u = this.waves[i];
-      u.uT.value = t; u.uAmp.value = this.waveAmp[i] * this.sput * (1 + 0.12 * g); u.uLevel.value = Math.min(1, this.level + 0.3 * g);
-      u.uPh.value += dt * this.waveSpeed[i] * (1.6 + 2.2 * this.level + g); // the beat quickens when busy
+    if (this.tier === 1) { const s = Math.sin(t * 0.9) * 0.6 + Math.sin(t * 2.3 + 1.1) * 0.4; this.sput = 0.55 + 0.45 * THREE.MathUtils.smoothstep(s, -0.6, 0.4); }
+    this.clock += dt;
+    const lv = Math.min(1, this.level + 0.3 * g);
+    for (const u of this.waves) { u.uClock.value += dt; u.uLevel.value = lv; }
+    const R = this.ring, n = Math.min(MAX_HITS, targets.length);
+    R.uClock.value = this.clock; R.uLevel.value = lv * this.sput; R.uN.value = n;
+    for (let i = 0; i < n; i++) { // which way each jammed packet lies, and how far inside it is
+      this.root.worldToLocal(_p.copy(targets[i]));
+      const dist = Math.hypot(_p.x, _p.z);
+      R.uHit.value[i].set(Math.atan2(_p.z, _p.x), Math.min(1, Math.max(0, (this.range - dist) / 0.3)) * this.sput, 0);
     }
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
