@@ -3,9 +3,9 @@
  * lag, the player's own traffic included. Aqua.
  *
  * Personality (user): none, on purpose. A passive sentry running its program: always on, never turning toward
- * anything. Its activity shows as waveforms (round 49): one laid round its range on the ground, always on, and from III
- * one between each pair of whips; they murmur idle and spike with traffic. And on the traffic it's jamming (hitches,
- * tears, a split-off ghost).
+ * anything. Its activity shows as broadcast swells rolling out over the ground (round 50) that break into a jagged
+ * waveform where they cross the traffic it's jamming, as waveforms between its whips from III, and on the jammed
+ * traffic itself (torn slices, split color channels, a snap back).
  *
  * Body: a lattice radio mast (three legs, cross bracing, open) with a cabinet at its foot. The structure is true; the
  * mess lives in the gear and cabling.
@@ -23,9 +23,9 @@
  *             bent), the lamp on the pipe / II knee-braced arms, straight whips with loading coils, a short omni with
  *             the lamp on its tip / III a lit frame ring joining the arm ends, sleeved whips with lit tips, a taller
  *             omni with lit rings / IV armored arms and mounts, a rotator turning a Yagi, the omni above it, a beacon
- *   waves     the range waveform on the ground at every tier, denser and taller each tier (I sags on a slow swell) /
- *             between the whips from III (antennas activated), IV taller, denser, two layered voices. II's loading
- *             coils light up instead.
+ *   waves     swells on the ground at every tier, a little stronger and quicker each tier (I sags) / waveforms between
+ *             the whips from III (antennas activated), IV taller, denser, two layered voices. II's loading coils light
+ *             up instead.
  *   panels, cabinet, brick, amps, cables: as round 45-46, refitted to each tier's mast.
  * Grind (IV) shows as load: the amps' heat glow builds, the fans spin faster, the ping readout climbs, the waves run louder and quicker.
  *
@@ -159,36 +159,47 @@ function waveBand(a: THREE.Vector3, b: THREE.Vector3, o: { w: number; bars: numb
   return { m, u };
 }
 
-// round the range, on the ground: the center line is the range itself; the lines stand out across it, radially.
-// Lines facing a packet it's jamming spike hardest. A faint tint inside shows the area it covers.
+// The broadcast on the ground (user, round 50): soft swells roll out from the mast at a steady cadence, two or three
+// in flight so it reads as a constant broadcast, not a ping; each is a wide, faint band (a sharper leading edge, a
+// long soft tail), and each dies out exactly at the range, so the range shows by where the swells fade (no drawn edge;
+// the full edge is game UI, shown when selected or placing). Where a swell passes over traffic it's jamming it comes
+// alive: the front wobbles and breaks into the jagged waveform around the packet. More traffic, quicker swells.
 const MAX_HITS = 8;
-const RING_FS = `uniform float uClock; uniform float uLevel; uniform float uSeed; uniform float uR; uniform float uH; uniform float uSpace; uniform float uStr; uniform float uLayers;
-  uniform float uN; uniform vec3 uHit[${MAX_HITS}];
+const SWELL_FS = `uniform float uClock; uniform float uLevel; uniform float uSeed; uniform float uR; uniform float uR0; uniform float uPhase;
+  uniform float uFlight; uniform float uSpace; uniform float uStr; uniform float uN; uniform vec3 uHit[${MAX_HITS}];
   varying vec2 vP;
   ${WAVE_LIB}
   void main(){
     float d = length(vP), ang = atan(vP.y, vP.x);
-    float N = floor(6.2832 * uR / uSpace);
-    float u = (ang / 6.2832 + 0.5) * N;
-    float pxw = length(fwidth(vP)), pxu = pxw / (6.2832 * d / N);
-    float y = (d - uR) / uH, py = pxw / uH;
-    float c = (floor(u) + 0.5) / N, ca = (c - 0.5) * 6.2832;
-    float boost = 0.0;
+    float x = (d - uR0) / (uR - uR0);
+    if (x <= 0.0 || x >= 1.0) discard;
+    // traffic nearby: how close this spot is to a jammed packet
+    float q = 0.0;
     for (int i = 0; i < ${MAX_HITS}; i++) {
       if (float(i) >= uN) break;
-      float dd = abs(mod(ca - uHit[i].x + 3.14159, 6.2832) - 3.14159);
-      boost = max(boost, uHit[i].y * exp(-dd * dd / 0.09));
+      vec2 dv = vP - uHit[i].xy;
+      q = max(q, uHit[i].z * exp(-dot(dv, dv) / 0.12));
     }
-    float lv = clamp(max(uLevel * 0.5, boost), 0.0, 1.0);
-    // the edge of interference, not a neon tube: no bright center line, no glow, dimmer than the bloom threshold, a
-    // little desaturated, softening away from the range line; dense lines like the antennas' waves (two voices from II)
-    vec3 col = wave(u, pxu, y, py, N, 1.0, uClock, lv, uSeed, 7.0, 0.05, 0.0);
-    if (uLayers > 1.5) { float u2 = u * 1.37 + 0.31; col += 0.5 * wave(u2, pxu * 1.37, y, py, N * 1.37, 1.0, uClock * 1.1, lv, uSeed + 4.1, 9.0, 0.0, 0.0); }
-    col = mix(col, vec3(dot(col, vec3(0.33))), 0.25) * (1.0 - 0.65 * min(1.0, abs(y)));
-    float fill = smoothstep(uR * 0.35, uR, d) * (1.0 - smoothstep(uR - uH * 0.3, uR, d)) * 0.035;
-    gl_FragColor = vec4((col + vec3(0.0, 0.85, 1.0) * fill) * uStr, 1.0);
+    // where this spot sits relative to the swells; near traffic the front wobbles, jagged
+    float s = x * uFlight - uPhase;
+    s += q * 0.16 * (sn(ang * 18.0 + uClock * 2.3 + uSeed) - 0.5);
+    float f = fract(s);
+    float lead = exp(-pow((f - 0.5) / 0.035, 2.0)), tail = exp(-pow((f - 0.5) / 0.13, 2.0));
+    float band = f > 0.5 ? lead : tail;
+    float fade = (1.0 - smoothstep(0.72, 1.0, x)) * smoothstep(0.0, 0.08, x) * mix(1.0, 0.65, x);   // dies at the range
+    vec3 tint = vec3(0.05, 0.75, 1.0);
+    vec3 col = tint * band * fade * (1.0 - 0.6 * q) * (1.0 + 0.35 * uLevel) * uStr;
+    // alive: the waveform where the swell crosses the traffic, lines standing across the front
+    if (q > 0.01) {
+      float N = floor(6.2832 * uR / uSpace);
+      float u = (ang / 6.2832 + 0.5) * N;
+      float pxw = length(fwidth(vP)), pxu = pxw / (6.2832 * max(d, 0.05) / N);
+      float y = (f - 0.5) / 0.2, py = fwidth(s) / 0.2;
+      col += wave(u, pxu, y, py, N, 1.0, uClock, q, uSeed, 7.0, 0.0, 0.0) * q * fade * 0.9;
+    }
+    gl_FragColor = vec4(col, 1.0);
   }`;
-type RingU = { uClock: { value: number }; uLevel: { value: number }; uSeed: { value: number }; uR: { value: number }; uH: { value: number }; uSpace: { value: number }; uStr: { value: number }; uLayers: { value: number }; uN: { value: number }; uHit: { value: THREE.Vector3[] } };
+type SwellU = { uClock: { value: number }; uLevel: { value: number }; uSeed: { value: number }; uR: { value: number }; uR0: { value: number }; uPhase: { value: number }; uFlight: { value: number }; uSpace: { value: number }; uStr: { value: number }; uN: { value: number }; uHit: { value: THREE.Vector3[] } };
 
 export class Jammer extends Tower3D {
   readonly amplifies: boolean;
@@ -203,7 +214,8 @@ export class Jammer extends Tower3D {
   private pingTex!: THREE.CanvasTexture;
   private pingCtx!: CanvasRenderingContext2D;
   private waves: WaveU[] = [];
-  private ring!: RingU;
+  private ring!: SwellU;
+  private period: number;
   private clock = 0;
   private sput = 1;
   private level = 0;
@@ -621,21 +633,21 @@ export class Jammer extends Tower3D {
       }
     }
 
-    /* ------------------------------------------- the range: a waveform on the ground */
-    // Always on (user, round 49: the range must always show). Its center line is the range; the lines murmur idle and
-    // spike toward the packets it's jamming. Denser and taller each tier; a faint tint inside.
+    /* ------------------------------------------- the broadcast: swells on the ground */
+    // The range shows by where the swells die (user, round 50: no constant edge needed). Each tier broadcasts a little
+    // stronger and quicker.
     {
-      const H = [0.15, 0.17, 0.19, 0.21][T - 1], S = this.range + H + 0.05;
+      this.period = [3.2, 2.8, 2.5, 2.2][T - 1];
       this.ring = {
-        uClock: { value: 0 }, uLevel: { value: 0 }, uSeed: { value: 2.3 + T }, uR: { value: this.range }, uH: { value: H },
-        uSpace: { value: [0.022, 0.019, 0.016, 0.014][T - 1] }, uStr: { value: [0.3, 0.32, 0.34, 0.34][T - 1] }, uLayers: { value: T === 1 ? 1 : 2 }, uN: { value: 0 },
-        uHit: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector3()) },
+        uClock: { value: 0 }, uLevel: { value: 0 }, uSeed: { value: 2.3 + T }, uR: { value: this.range }, uR0: { value: 0.2 },
+        uPhase: { value: Math.random() }, uFlight: { value: 2.6 }, uSpace: { value: 0.016 }, uStr: { value: [0.045, 0.05, 0.055, 0.06][T - 1] },
+        uN: { value: 0 }, uHit: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector3()) },
       };
-      const g = new THREE.PlaneGeometry(2 * S, 2 * S); g.rotateX(-Math.PI / 2);
+      const S = this.range + 0.05, g = new THREE.PlaneGeometry(2 * S, 2 * S); g.rotateX(-Math.PI / 2);
       const mat = new THREE.ShaderMaterial({
         uniforms: this.ring,
         vertexShader: 'varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: RING_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        fragmentShader: SWELL_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       });
       const m = at(new THREE.Mesh(g, mat), 0, 0.006, 0, r); m.renderOrder = 2;
     }
@@ -668,11 +680,13 @@ export class Jammer extends Tower3D {
     const lv = Math.min(1, this.level + 0.3 * g);
     for (const u of this.waves) { u.uClock.value += dt; u.uLevel.value = lv; }
     const R = this.ring, n = Math.min(MAX_HITS, targets.length);
+    // one swell leaves every period seconds; with traffic (and Grind) they leave quicker
+    R.uPhase.value += dt / this.period * (1 + 0.8 * lv) * this.sput;
     R.uClock.value = this.clock; R.uLevel.value = lv * this.sput; R.uN.value = n;
-    for (let i = 0; i < n; i++) { // which way each jammed packet lies, and how far inside it is
+    for (let i = 0; i < n; i++) { // where each jammed packet is, fading in as it crosses into the range
       this.root.worldToLocal(_p.copy(targets[i]));
       const dist = Math.hypot(_p.x, _p.z);
-      R.uHit.value[i].set(Math.atan2(_p.z, _p.x), Math.min(1, Math.max(0, (this.range - dist) / 0.3)) * this.sput, 0);
+      R.uHit.value[i].set(_p.x, _p.z, Math.min(1, Math.max(0, (this.range - dist) / 0.3)));
     }
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
