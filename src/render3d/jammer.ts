@@ -184,7 +184,7 @@ const SWELL_FS = `uniform float uClock; uniform float uLevel; uniform float uSee
     float s = x * uFlight - uPhase;
     s += q * 0.16 * (sn(ang * 18.0 + uClock * 2.3 + uSeed) - 0.5);
     float f = fract(s);
-    float lead = exp(-pow((f - 0.5) / 0.035, 2.0)), tail = exp(-pow((f - 0.5) / 0.13, 2.0));
+    float lead = exp(-pow((f - 0.5) / 0.07, 2.0)), tail = exp(-pow((f - 0.5) / 0.22, 2.0));
     float band = f > 0.5 ? lead : tail;
     float fade = (1.0 - smoothstep(0.72, 1.0, x)) * smoothstep(0.0, 0.08, x) * mix(1.0, 0.65, x);   // dies at the range
     vec3 tint = vec3(0.05, 0.75, 1.0);
@@ -637,10 +637,10 @@ export class Jammer extends Tower3D {
     // The range shows by where the swells die (user, round 50: no constant edge needed). Each tier broadcasts a little
     // stronger and quicker.
     {
-      this.period = [3.2, 2.8, 2.5, 2.2][T - 1];
+      this.period = [5.0, 4.5, 4.1, 3.7][T - 1];
       this.ring = {
         uClock: { value: 0 }, uLevel: { value: 0 }, uSeed: { value: 2.3 + T }, uR: { value: this.range }, uR0: { value: 0.2 },
-        uPhase: { value: Math.random() }, uFlight: { value: 2.6 }, uSpace: { value: 0.016 }, uStr: { value: [0.045, 0.05, 0.055, 0.06][T - 1] },
+        uPhase: { value: Math.random() }, uFlight: { value: 2.2 }, uSpace: { value: 0.016 }, uStr: { value: [0.026, 0.029, 0.032, 0.035][T - 1] },
         uN: { value: 0 }, uHit: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector3()) },
       };
       const S = this.range + 0.05, g = new THREE.PlaneGeometry(2 * S, 2 * S); g.rotateX(-Math.PI / 2);
