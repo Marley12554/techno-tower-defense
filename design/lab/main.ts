@@ -677,18 +677,26 @@ function frame(now: number): void {
     const inBurst = p.burst > 0 && p.jam > 0.4 && p.g.visible;
     // exposed traffic jitters all the time
     if (ex > 0.01) { p.jit.set(Math.sin(tAcc * 31 + i * 3) * Math.sin(tAcc * 13 + i), Math.sin(tAcc * 27 + i * 5) * 0.5, Math.sin(tAcc * 23 + i * 7) * Math.sin(tAcc * 11)); p.pos.addScaledVector(p.jit, 0.012 * ex * p.jam); }
-    if (inBurst && (p.reroll -= dt) <= 0) { // re-cut: uneven slices, some thrown sideways, some left in place
-      p.reroll = 0.07 + Math.random() * 0.05;
+    // jammed at every tier, it stays torn: small slice shifts the whole time it's in the field, big tears in a burst
+    const torn = p.jam > 0.4 && p.g.visible;
+    if (torn && !inBurst && p.slices.some((sl) => Math.abs(sl.off) > 0.04)) p.reroll = 0; // a burst just ended
+    if (torn && (p.reroll -= dt) <= 0) { // re-cut: uneven slices, some thrown sideways, some left in place
+      p.reroll = inBurst ? 0.07 + Math.random() * 0.05 : 0.12 + Math.random() * 0.16;
       const c = [0, 1]; for (let k = 1; k < SLICES; k++) c.push(0.1 + Math.random() * 0.8);
       p.cuts = c.sort((a, b) => a - b);
-      for (const sl of p.slices) sl.off = Math.random() < 0.35 - 0.15 * ex ? 0 : (Math.random() < 0.5 ? -1 : 1) * (0.03 + Math.random() * 0.07) * (1 + 0.6 * ex);
+      for (const sl of p.slices) {
+        const dir = Math.random() < 0.5 ? -1 : 1;
+        sl.off = inBurst
+          ? (Math.random() < 0.35 - 0.15 * ex ? 0 : dir * (0.03 + Math.random() * 0.07) * (1 + 0.6 * ex))
+          : (Math.random() < 0.5 - 0.2 * ex ? 0 : dir * (0.012 + Math.random() * 0.02) * (1 + 0.5 * ex));
+      }
     }
-    p.core.visible = !inBurst;
-    if (inBurst) for (const sh of p.shells) sh.visible = false;
+    p.core.visible = !torn;
+    if (torn) for (const sh of p.shells) sh.visible = false;
     const sc = p.g.scale.x, cy = p.pos.y, half = 0.23 * sc;
     p.slices.forEach((sl, k) => {
-      sl.g.visible = inBurst;
-      if (!inBurst) return;
+      sl.g.visible = torn;
+      if (!torn) return;
       sl.g.position.copy(p.pos).addScaledVector(camRight, sl.off * sc);
       sl.g.scale.setScalar(sc);
       sl.lo.constant = k === 0 ? 100 : -(cy - half + p.cuts[k] * 2 * half);
@@ -702,12 +710,12 @@ function frame(now: number): void {
     });
     // the color channels come apart; in a burst the aqua one is left behind where the packet should be (the
     // afterimage it was snapped back from), so the rubber band reads as the glitch it is
-    const split = (inBurst ? 0.05 + 0.025 * Math.sin(tAcc * 9 + i) : 0.018) / sc;
+    const split = (inBurst ? 0.05 + 0.025 * Math.sin(tAcc * 9 + i) : 0.025) / sc;
     p.ghostR.position.copy(camRight).multiplyScalar(-split);
     p.ghost.position.copy(camRight).multiplyScalar(split);
     if (p.lag * p.jam > 0.005) { along(p.dist, _gv); _gv.y = p.pos.y; p.ghost.position.add(_gv.sub(p.pos).divideScalar(sc)); }
-    (p.ghost.material as THREE.LineBasicMaterial).opacity = (inBurst ? 0.65 : 0.15 + 0.4 * Math.min(1, p.lag * 8)) * p.jam;
-    (p.ghostR.material as THREE.LineBasicMaterial).opacity = (inBurst ? 0.5 : 0.12) * p.jam;
+    (p.ghost.material as THREE.LineBasicMaterial).opacity = (inBurst ? 0.65 : 0.3 + 0.35 * Math.min(1, p.lag * 8)) * p.jam;
+    (p.ghostR.material as THREE.LineBasicMaterial).opacity = (inBurst ? 0.5 : 0.22) * p.jam;
     p.ghost.rotation.copy(p.shells[2].rotation); p.ghostR.rotation.copy(p.shells[2].rotation);
   }
   const locks = [...lockSet];
@@ -734,6 +742,7 @@ requestAnimationFrame(frame);
 (window as unknown as { __lab: unknown }).__lab = {
   three: THREE, // for test scripts (the moving-parts clip sweep)
   get slots() { return slots; },
+  get packets() { return packets; }, // test hook: jam / exposed state
   focusOn: (i: number, z = 2.6, y?: number) => { setSolo(i); zoomGoal = z; if (y !== undefined) focusGoal.y = y; },
   unsolo: () => setSolo(null),
   setVersion: (v: Version) => { version = v; buildWorld(); },
