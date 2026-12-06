@@ -277,3 +277,71 @@ export function wall(r: number, h: number, mat: THREE.Material, inward = false, 
   if (inward) { m.scale.x = -1; m.castShadow = false; }
   return m;
 }
+
+/**
+ * The rank crest (user, round 51: the bases should grow "royal and grand" with rank, like a game's rank emblems; the
+ * one asset every tower shares). A diamond frame with a gem on a short stem stands on each corner of a base's bottom layer (Jammer and Inspector three,
+ * Sandbox four), facing out. It grows the way a rank emblem does, by adding structure: I the diamond alone /
+ * II a solid swept wing either side with one feather point, and a gem / III a crown spike, a second feather point, lit
+ * wing edges / IV a third feather point, crown points flanking the spike, a bigger gem. The shield's point is lit at
+ * every tier. Thick faceted plates with straight
+ * edges and pointed tips (never leaves), in bright machined metal, lit in the tower's color.
+ * Origin at the bottom center of its mounting block; faces +z.
+ */
+/** Pale platinum for the crests: low metalness, or it mirrors the dark scene and goes dark (the Jammer's steel lesson). */
+const REGAL = new THREE.MeshStandardMaterial({ color: '#c6d0db', metalness: 0.3, roughness: 0.34 });
+const REGAL_DARK = new THREE.MeshStandardMaterial({ color: '#8d99a6', metalness: 0.3, roughness: 0.38 });
+export function rankCrest(tier: number, lit: THREE.Material, gem: THREE.Material): THREE.Group {
+  const g = new THREE.Group(), s = [1, 1.2, 1.4, 1.6][tier - 1];
+  const plate = (pts: number[][], depth: number, z: number, mat: THREE.Material) => {
+    const sh = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+    const geo = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: 0.0016, bevelSize: 0.0016, bevelSegments: 1 });
+    const m = joint(finish(new THREE.Mesh(geo, mat))); m.position.z = z; return m;
+  };
+  const strip = (a: number[], b: number[], z: number, parent: THREE.Object3D) => { // a thin lit line from a to b
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const m = joint(new THREE.Mesh(new THREE.BoxGeometry(len, 0.0024, 0.002), lit));
+    m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z); m.rotation.z = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    parent.add(m);
+  };
+  // the mounting block, bolted to the base
+  const K = 1.9, mw = 0.05 * s * K * 0.8; // K: the whole crest's scale (a first pass at 1 read as specks at game zoom)
+  g.add(joint(at(box(mw, 0.016, 0.034, GEN.armor, 0.003), 0, 0, 0)));
+  for (const sx of [-1, 1]) g.add(joint(at(cyl(0.005, 0.005, GEN.trim, 8), sx * mw * 0.38, 0.016, 0.009)));
+  const c = at(new THREE.Group(), 0, 0.015, -0.006, g); c.rotation.x = 0.12; c.scale.setScalar(K); // leaning out a little
+  const w = 0.02 * s, h1 = 0.026 * s, p = 0.016 * s, d = 0.012, H = h1 + p, mid = H * 0.45;
+  // the crest's heart: a diamond frame on a short stem, the gem set in it
+  c.add(plate([[-w * 0.35, 0], [w * 0.35, 0], [w * 0.35, mid * 0.4], [-w * 0.35, mid * 0.4]], d * 0.8, -d * 0.4, REGAL_DARK));
+  c.add(plate([[0, mid * 0.18], [w, mid], [0, H], [-w, mid]], d, -d / 2, REGAL));
+  // a solid swept wing either side (II on): its trailing edge gains a feather point each tier (II one, III two, IV
+  // three), the way a rank emblem's wings grow; one mass per side, so it reads as a wing, not a fan of thorns
+  const n = tier - 1;
+  if (n > 0) {
+    const L = [0, 0.036, 0.046, 0.056][tier - 1] * s, x0 = w * 0.5, yTop = mid + (H - mid) * 0.35, y0 = mid * 0.45;
+    for (const sx of [-1, 1]) {
+      const P0 = [x0 + L, yTop + L * 0.85], Q = [x0 + L * 0.22, y0];
+      const on = (t: number) => [P0[0] + (Q[0] - P0[0]) * t, P0[1] + (Q[1] - P0[1]) * t];
+      const pts: number[][] = [[x0, y0], Q];
+      for (let i = n - 1; i >= 1; i--) { const f = on(i / n); pts.push(on((i + 0.5) / n).map((v, k) => v + (k ? 0.004 * s : -0.004 * s)), [f[0] + L * 0.16, f[1] - L * 0.05]); }
+      pts.push(on(0.5 / n).map((v, k) => v + (k ? 0.004 * s : -0.004 * s)), P0, [x0, yTop]);
+      const mir = pts.map(([x, y]) => [sx * x, y]);
+      c.add(plate(mir, 0.008, -d / 2 - 0.004, REGAL));
+      if (tier >= 3) strip([sx * x0, yTop], [sx * P0[0], P0[1]], -d / 2 - 0.004 + 0.008 + 0.0026, c); // lit leading edge
+      if (tier >= 4) strip([sx * P0[0], P0[1]], [sx * on(0.5 / n)[0], on(0.5 / n)[1]], -d / 2 - 0.004 + 0.008 + 0.0026, c);
+    }
+  }
+  // the crown spike behind the shield's point, and at IV a crown point either side
+  if (tier >= 3) c.add(plate([[-0.006 * s, H * 0.75], [0.006 * s, H * 0.75], [0, H + 0.03 * s]], 0.008, -d / 2 - 0.004, REGAL));
+  if (tier >= 4) for (const sx of [-1, 1]) {
+    const x = sx * w * 0.85;
+    c.add(plate([[x - 0.004 * s, mid * 1.1], [x + 0.004 * s, mid * 1.1], [x * 1.2, H * 0.92 + 0.012 * s]], 0.007, -d / 2 - 0.003, REGAL));
+  }
+  // the gem, and from III a lit chevron along the shield's point
+  if (tier >= 2) {
+    const gm = joint(new THREE.Mesh(new THREE.OctahedronGeometry((tier >= 4 ? 0.0085 : 0.0065) * s, 0), gem));
+    gm.scale.z = 0.55; gm.position.set(0, mid * 1.05, d / 2 + 0.003); c.add(gm);
+  }
+  for (const sx of [-1, 1]) strip([sx * w * 0.9, mid * 1.02], [0, H * 0.96], d / 2 + 0.0026, c); // the diamond's upper edges lit, every tier
+  if (tier >= 3) for (const sx of [-1, 1]) strip([sx * w * 0.9, mid * 0.98], [0, mid * 0.24], d / 2 + 0.0026, c); // and its lower edges
+  return g;
+}

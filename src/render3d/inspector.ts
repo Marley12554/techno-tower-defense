@@ -32,7 +32,7 @@
  * the stream in as a steady glow that builds, never a per-read flash.
  */
 import * as THREE from 'three';
-import { GEN, ROLE, at, box, cyl, hexFlat, hexX, joint, ring, strut } from './kit';
+import { GEN, ROLE, at, box, cyl, hexFlat, hexX, joint, rankCrest, ring, strut } from './kit';
 import { Spring, Tower3D, wrap } from './core';
 import { HoloEye } from './eye';
 
@@ -113,6 +113,10 @@ export class Inspector extends Tower3D {
       joint(at(hexX(0.443, 0.006, GEN.trim), 0, y + OCT_H - 0.01, 0, r));
       this.rim(6, 0.44, y + OCT_H, GEN.trim);
       y += OCT_H;
+    }
+    { // the rank crests on every other corner of the bottom layer (shared by every tower; see rankCrest); Panopticon's are IV
+      const crestLit = this.addGlow(col, 1.4, 1.4), cr = T === 3 ? 0.472 : T === 2 ? 0.41 : 0.31, cy = T === 3 ? FOOT_H : T === 2 ? OCT_H : HEX1_H;
+      for (let k = 0; k < 3; k++) { const a = k * 120 * D, c = at(rankCrest(apex ? 4 : T, crestLit, crestLit), Math.sin(a) * cr, cy, Math.cos(a) * cr, r); c.rotation.y = a; }
     }
     at(hexX(HEX1_R, HEX1_H, GEN.gunmetalDark), 0, y, 0, r);
     joint(at(hexX(HEX1_R + 0.003, 0.005, trimMat), 0, y + 0.014, 0, r)); // inlaid light strip

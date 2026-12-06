@@ -16,7 +16,7 @@
  * never kept unchanged just because tier I had it).
  *   base      I two-layer plinth, bolted foot plates / II a third layer, inlays, gussets / III pier footings under the
  *             legs with lit bands, a wider top deck / IV an armored skirt with vents round the middle layer, anchor
- *             cleats on the corners
+ *             the rank crests on the bottom layer's corners at every tier (shared; see rankCrest)
  *   mast      I two bays, steep taper, zigzag lacing / II three bays, X braces, splice plates / III four bays, a
  *             walkway / IV five bays, armored leg sleeves, a railing on the walkway
  *   head      the focus. A cap plate, a pipe mast and three sidearms carrying the whips. I short arms, stub whips (one
@@ -32,7 +32,7 @@
  * Photosensitivity: the waves change height, never brightness; bars rise and fall smoothly (beats around 1 Hz).
  */
 import * as THREE from 'three';
-import { GEN, at, box, cyl, joint, ring, strut } from './kit';
+import { GEN, at, box, cyl, joint, rankCrest, ring, strut } from './kit';
 import { Tower3D } from './core';
 
 const D = Math.PI / 180;
@@ -255,11 +255,11 @@ export class Jammer extends Tower3D {
         for (let k = 0; k < 5; k++) joint(at(box(0.026, 0.006, 0.004, GEN.rubber, 0.001), -0.1 + k * 0.05, 0.018, 0.012, pl));
         joint(at(box(0.22, 0.004, 0.003, lit, 0.001), 0, 0.037, 0.0065, pl));
       }
-      // heavy anchor cleats on the bottom layer's corners
-      for (let k = 0; k < 3; k++) {
-        const a = k * 120 * D, c = joint(at(box(0.05, 0.022, 0.05, GEN.gunmetal, 0.004), Math.sin(a) * 0.43, 0.03, Math.cos(a) * 0.43, r)); c.rotation.y = a;
-        for (const sx of [-1, 1]) joint(at(cyl(0.006, 0.008, GEN.trim, 8), sx * 0.014, 0.022, 0, c));
-      }
+    }
+    // the rank crests on the bottom layer's three corners (shared by every tower; see rankCrest)
+    for (let k = 0; k < 3; k++) {
+      const a = k * 120 * D, cr = at(rankCrest(T, lit, lit), Math.sin(a) * (T === 1 ? 0.385 : 0.44), T === 1 ? 0.045 : 0.03, Math.cos(a) * (T === 1 ? 0.385 : 0.44), r);
+      cr.rotation.y = a;
     }
 
     /* ------------------------------------------------------------- the mast */

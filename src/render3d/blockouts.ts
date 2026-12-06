@@ -25,7 +25,7 @@
  *   recoils on its slide. Capacitors flank the breech.
  */
 import * as THREE from 'three';
-import { GEN, ROLE, annulus, at, box, cyl, joint, ring, strut, wall } from './kit';
+import { GEN, ROLE, annulus, at, box, cyl, joint, rankCrest, ring, strut, wall } from './kit';
 import { Tower3D, turn, wrap } from './core';
 import { Tesseract } from './tesseract';
 import { Inspector, POD_R } from './inspector';
@@ -130,6 +130,7 @@ abstract class Blockout extends Tower3D {
       at(chamfered(0.62, 0.045, 0.1, GEN.gunmetal), 0, 0, 0, r);
       joint(at(chamfered(0.624, 0.004, 0.1, this.inlay), 0, 0.02, 0, r));
       at(chamfered(0.44, 0.04, 0.07, GEN.armor), 0, 0.045, 0, r);
+      this.crests(1, 0.345, 0.045);
       return 0.085;
     }
     at(chamfered(0.86, 0.03, 0.14, GEN.gunmetalDark), 0, 0, 0, r);
@@ -139,13 +140,22 @@ abstract class Blockout extends Tower3D {
     joint(at(chamfered(0.624, 0.004, 0.1, this.inlay), 0, 0.05, 0, r));
     at(chamfered(0.44, 0.04, 0.07, GEN.armor), 0, 0.075, 0, r);
     if (kind !== 'base') this.branchBase(kind);
+    this.crests(kind === 'base' ? 2 : kind.endsWith('1') ? 3 : 4, 0.47, 0.03);
     return 0.115;
+  }
+  /** The rank crests on the four chamfered corners of the bottom layer (shared by every tower; see rankCrest). */
+  private crests(tier: number, rad: number, y: number): void {
+    for (let k = 0; k < 4; k++) {
+      const a = (k * 90 + 45) * D2R, c = at(rankCrest(tier, this.inlay, this.inlay), Math.sin(a) * rad, y, Math.cos(a) * rad, this.root);
+      c.rotation.y = a;
+    }
   }
   /**
    * The base reforms with each branch tier (user, round 47: it used to gain a layer at Sandbox II and then never change,
-   * branches included). Cluster stores cells: armored lockers on the bottom layer's corners, each showing a folded cell
-   * behind dark glass; Hive joins them with magazine bins along every side. Remote braces against recoil: hydraulic
-   * outriggers from the middle layer's corners down to foot pads; Breach makes them heavy, twin-beamed and bolted.
+   * branches included). Cluster stores cells: an armored locker on each side of the bottom layer, showing a folded cell
+   * behind dark glass; Hive widens each into a magazine bin with three windows. Remote braces against recoil: hydraulic
+   * outriggers from the middle layer's sides down to foot pads; Breach makes them heavy, twin-beamed and bolted. (They
+   * moved from the corners to the sides in round 51, when the corners took the rank crests.)
    */
   private branchBase(kind: 'cluster1' | 'cluster2' | 'remote1' | 'remote2'): void {
     const r = this.root, cellCol = ROLE.area.clone().multiplyScalar(1.6);
@@ -154,14 +164,15 @@ abstract class Blockout extends Tower3D {
       c.rotation.set(0.5, 0.6, 0); at(c, x, y, z, parent);
     };
     for (let k = 0; k < 4; k++) {
-      const a = (k * 90 + 45) * D2R;
-      const g = at(new THREE.Group(), Math.sin(a) * 0.405, 0.03, Math.cos(a) * 0.405, r); g.rotation.y = a;
-      if (kind === 'cluster1' || kind === 'cluster2') {
-        joint(at(box(0.12, 0.068, 0.085, GEN.armor, 0.007), 0, 0, 0, g)); // the locker
-        joint(at(box(0.07, 0.042, 0.004, GEN.darkGlass, 0.002), 0, 0.012, 0.0425, g)); // its window
-        joint(at(box(0.078, 0.004, 0.004, this.inlay, 0.001), 0, 0.058, 0.043, g)); // lit strip over it
-        stored(g, 0, 0.033, 0.028);
-        for (const sx of [-1, 1]) joint(at(box(0.01, 0.07, 0.09, GEN.trim, 0.002), sx * 0.058, -0.001, 0, g)); // bands
+      const a = k * 90 * D2R, cl = kind === 'cluster1' || kind === 'cluster2';
+      const rad = cl ? 0.385 : 0.37;
+      const g = at(new THREE.Group(), Math.sin(a) * rad, 0.03, Math.cos(a) * rad, r); g.rotation.y = a;
+      if (cl) {
+        const W = kind === 'cluster2' ? 0.3 : 0.12, xs = kind === 'cluster2' ? [-0.095, 0, 0.095] : [0];
+        joint(at(box(W, 0.068, 0.085, GEN.armor, 0.007), 0, 0, 0, g)); // the locker (Hive: a magazine bin)
+        for (const x of xs) { joint(at(box(0.07, 0.042, 0.004, GEN.darkGlass, 0.002), x, 0.012, 0.0425, g)); stored(g, x, 0.033, 0.028); } // window, cell
+        joint(at(box(W - 0.042, 0.004, 0.004, this.inlay, 0.001), 0, 0.058, 0.043, g)); // lit strip over it
+        for (const sx of [-1, 1]) joint(at(box(0.01, 0.07, 0.09, GEN.trim, 0.002), sx * (W / 2 - 0.002), -0.001, 0, g)); // bands
       } else {
         const T2 = kind === 'remote2';
         // a hinge block on the middle layer's corner, a beam down to a pad, a ram braced under it
@@ -179,13 +190,6 @@ abstract class Blockout extends Tower3D {
         if (T2) g.add(joint(strut(ramA.clone().lerp(ramB, 0.35), ramA.clone().lerp(ramB, 0.45), 0.0055, this.inlay))); // lit band on the ram
         joint(at(box(0.03, 0.004, 0.003, this.inlay, 0.001), 0, 0.03, -0.0445, g)); // status light on the hinge
       }
-    }
-    if (kind === 'cluster2') for (let k = 0; k < 4; k++) { // Hive: magazine bins along every side, joining the lockers
-      const a = k * 90 * D2R;
-      const g = at(new THREE.Group(), Math.sin(a) * 0.37, 0.03, Math.cos(a) * 0.37, r); g.rotation.y = a;
-      joint(at(box(0.36, 0.042, 0.06, GEN.armor, 0.005), 0, 0, 0, g));
-      for (const x of [-0.11, 0, 0.11]) { joint(at(box(0.07, 0.024, 0.004, GEN.darkGlass, 0.002), x, 0.01, 0.03, g)); stored(g, x, 0.022, 0.015); }
-      joint(at(box(0.32, 0.004, 0.003, this.inlay, 0.001), 0, 0.038, 0.0305, g));
     }
   }
   /** The armored column with vents and conduits, and four solid buttress fins flaring into the plinth. */
@@ -1035,9 +1039,9 @@ export class PanopticonBlockout extends Inspector {
       let L = 0; for (let k = 1; k < path.length; k++) L += path[k].distanceTo(path[k - 1]);
       this.arms.push({ th, path, len: L });
     }
-    // the base reforms here too (user, round 47): the foot's six corners are clamped down by armored corner shoes
-    for (let k = 0; k < 6; k++) {
-      const a = k * 60 * D2R, sh = at(new THREE.Group(), Math.sin(a) * 0.474, 0, Math.cos(a) * 0.474, r); sh.rotation.y = a;
+    // the base reforms here too (user, round 47): armored shoes clamp down the foot's three corners that carry no crest
+    for (let k = 0; k < 3; k++) {
+      const a = (k * 120 + 60) * D2R, sh = at(new THREE.Group(), Math.sin(a) * 0.474, 0, Math.cos(a) * 0.474, r); sh.rotation.y = a;
       joint(at(box(0.075, 0.046, 0.056, GEN.armor, 0.006), 0, 0, 0, sh));
       for (const sx of [-1, 1]) joint(at(cyl(0.007, 0.008, GEN.trim, 8), sx * 0.022, 0.046, 0, sh));
       joint(at(box(0.04, 0.005, 0.003, lit, 0.001), 0, 0.026, 0.0285, sh));
