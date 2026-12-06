@@ -112,6 +112,7 @@ const CHECK = params.has('check');
 /* ------------------------------------------------------------------ setup */
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.localClippingEnabled = true; // jammed packets tear into clipped slices
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -298,8 +299,10 @@ function buildWorld(): void {
 
 /* ---------------------------------------------------------- test packets */
 // Invincible: hits strip layers, layers regrow, nothing dies. Shows layered health without emptying the board.
-interface Packet { g: THREE.Group; core: THREE.Mesh; coreMat: THREE.MeshStandardMaterial; shells: THREE.Mesh[]; mats: THREE.MeshStandardMaterial[]; cracks: THREE.LineSegments[]; exposed: number; ghost: THREE.LineSegments; jam: number; lag: number; lagIn: number; tear: number; tearIn: number; tearHold: number; shadow: THREE.Mesh; pool: THREE.Mesh; layers: number; hits: number; regrow: number; dist: number; pos: THREE.Vector3 }
+interface Packet { g: THREE.Group; core: THREE.Mesh; coreMat: THREE.MeshStandardMaterial; shells: THREE.Mesh[]; mats: THREE.MeshStandardMaterial[]; cracks: THREE.LineSegments[]; exposed: number; ghost: THREE.LineSegments; ghostR: THREE.LineSegments; jam: number; slices: Slice[]; cuts: number[]; burst: number; burstIn: number; reroll: number; shadow: THREE.Mesh; pool: THREE.Mesh; layers: number; hits: number; regrow: number; dist: number; pos: THREE.Vector3 }
+interface Slice { g: THREE.Group; meshes: THREE.Mesh[]; lo: THREE.Plane; hi: THREE.Plane; off: number }
 const packets: Packet[] = [];
+const SLICES = 5;
 const camRight = new THREE.Vector3();
 for (let i = 0; i < 4; i++) { // packet 0 alone, or a convoy of four with SWARM on
   const g = new THREE.Group();
@@ -319,9 +322,23 @@ for (let i = 0; i < 4; i++) { // packet 0 alone, or a convoy of four with SWARM 
   // jammed by a Jammer: a ghost of the outer shell splits off sideways in the Jammer's color (signal interference)
   const ghost = new THREE.LineSegments(new THREE.EdgesGeometry(shells[2].geometry), new THREE.LineBasicMaterial({ color: JAMMER_COL.clone().multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   g.add(ghost);
+  // and a red one splits off the other way: the color channels coming apart
+  const ghostR = new THREE.LineSegments(ghost.geometry, new THREE.LineBasicMaterial({ color: ROLE.hot.clone().multiplyScalar(1.3), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  g.add(ghostR);
+  // torn apart: copies of the body, each clipped to one horizontal slice, shown instead of it during a glitch burst
+  const slices: Slice[] = [];
+  for (let k = 0; k < SLICES; k++) {
+    const lo = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hi = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+    const sg = new THREE.Group(); sg.visible = false;
+    const meshes = [core, ...shells].map((m) => {
+      const mat = (m.material as THREE.Material).clone(); mat.clippingPlanes = [lo, hi];
+      const c = new THREE.Mesh(m.geometry, mat); sg.add(c); return c;
+    });
+    scene.add(sg); slices.push({ g: sg, meshes, lo, hi, off: 0 });
+  }
   const shadow = contactShadow(0.16), pool = lightPool(ROLE.hot, 0.5);
   scene.add(g, shadow, pool);
-  packets.push({ g, core, coreMat, shells, mats, cracks, exposed: 0, ghost, jam: 0, lag: 0, lagIn: Math.random(), tear: 0, tearIn: Math.random() * 0.5, tearHold: 0, shadow, pool, layers: 3, hits: 0, regrow: 0, dist: 0, pos: g.position });
+  packets.push({ g, core, coreMat, shells, mats, cracks, exposed: 0, ghost, ghostR, jam: 0, slices, cuts: [0, 0.2, 0.4, 0.6, 0.8, 1], burst: 0, burstIn: Math.random(), reroll: 0, shadow, pool, layers: 3, hits: 0, regrow: 0, dist: 0, pos: g.position });
 }
 
 /* ----------------------------------------------------------------- effects */
@@ -588,7 +605,7 @@ function frame(now: number): void {
   const visible: Packet[] = [];
   packets.forEach((p, i) => {
     p.dist = i === 0 ? p.dist + dt * 1.15 : packets[0].dist - i * 0.55; // the convoy follows packet 0
-    along(p.dist - p.lag * p.jam, p.pos); // jammed: it hitches back and rubber-bands forward
+    along(p.dist, p.pos);
     p.pos.y = 0.28 + Math.sin(tAcc * 3 + p.dist) * 0.025;
     const show = hostiles && (swarm || i === 0) && !inTunnel(p.pos);
     p.g.visible = p.shadow.visible = p.pool.visible = show;
@@ -619,21 +636,46 @@ function frame(now: number): void {
     p.exposed += ((amp ? 1 : 0) - p.exposed) * Math.min(1, dt * 3);
     p.shells.forEach((sh, k) => { sh.scale.setScalar(1 + 0.07 * p.exposed); (p.cracks[k].material as THREE.LineBasicMaterial).opacity = 0.9 * p.exposed; });
   }
-  // malware inside a Jammer's field glitches: it hitches back along the route and rubber-bands forward, tears sideways
-  // for a moment, and a ghost of its shell splits off in aqua. Erratic in timing, never a brightness flash.
+  // malware inside a Jammer's field glitches (user, round 49: the old snaps only read as rubber banding): in bursts its
+  // body tears into horizontal slices that jump sideways and re-cut a few times, and its color channels come apart (an
+  // aqua and a red outline split off either side; faint all the time inside the field, wide in a burst). Motion, never
+  // a brightness flash: the slices hold the body's light, only displaced.
   camRight.setFromMatrixColumn(camera.matrixWorld, 0);
   for (const [i, p] of packets.entries()) {
     const jammed = slots.some((s) => (s.tower as unknown as { jams?: boolean }).jams && Math.hypot(p.pos.x - s.x, p.pos.z - s.z) <= s.tower.range && (solo === null || slots[solo] === s));
     p.jam += ((jammed ? 1 : 0) - p.jam) * Math.min(1, dt * 4);
-    p.lag *= Math.exp(-dt * 7); p.lagIn -= dt;
-    if (p.lagIn <= 0) { p.lag = 0.05 + Math.random() * 0.05; p.lagIn = 0.45 + Math.random() * 0.9; }
-    p.tearIn -= dt; p.tearHold -= dt;
-    if (p.tearIn <= 0) { p.tear = (Math.random() < 0.5 ? -1 : 1) * (0.025 + Math.random() * 0.03); p.tearHold = 0.06 + Math.random() * 0.08; p.tearIn = 0.35 + Math.random() * 0.7; }
-    const tear = p.tearHold > 0 ? p.tear * p.jam : 0;
-    p.g.position.addScaledVector(camRight, tear);
-    p.ghost.position.copy(camRight).multiplyScalar((0.035 + 0.02 * Math.sin(tAcc * 3.1 + i * 2.3)) / p.g.scale.x);
-    (p.ghost.material as THREE.LineBasicMaterial).opacity = 0.55 * p.jam;
-    p.ghost.rotation.copy(p.shells[2].rotation);
+    p.burstIn -= dt; p.burst -= dt;
+    if (p.burstIn <= 0) { p.burst = 0.14 + Math.random() * 0.2; p.burstIn = p.burst + 0.3 + Math.random() * 0.7; p.reroll = 0; }
+    const inBurst = p.burst > 0 && p.jam > 0.4 && p.g.visible;
+    if (inBurst && (p.reroll -= dt) <= 0) { // re-cut: uneven slices, some thrown sideways, some left in place
+      p.reroll = 0.07 + Math.random() * 0.05;
+      const c = [0, 1]; for (let k = 1; k < SLICES; k++) c.push(0.1 + Math.random() * 0.8);
+      p.cuts = c.sort((a, b) => a - b);
+      for (const sl of p.slices) sl.off = Math.random() < 0.35 ? 0 : (Math.random() < 0.5 ? -1 : 1) * (0.03 + Math.random() * 0.07);
+    }
+    p.core.visible = !inBurst;
+    if (inBurst) for (const sh of p.shells) sh.visible = false;
+    const sc = p.g.scale.x, cy = p.pos.y, half = 0.23 * sc;
+    p.slices.forEach((sl, k) => {
+      sl.g.visible = inBurst;
+      if (!inBurst) return;
+      sl.g.position.copy(p.pos).addScaledVector(camRight, sl.off * sc);
+      sl.g.scale.setScalar(sc);
+      sl.lo.constant = k === 0 ? 100 : -(cy - half + p.cuts[k] * 2 * half);
+      sl.hi.constant = k === SLICES - 1 ? 100 : cy - half + p.cuts[k + 1] * 2 * half;
+      sl.meshes.forEach((m, j) => {
+        const src = j === 0 ? p.core : p.shells[j - 1];
+        m.rotation.copy(src.rotation); m.visible = j === 0 || j - 1 < p.layers;
+        const a = src.material as THREE.MeshStandardMaterial, b = m.material as THREE.MeshStandardMaterial;
+        b.emissive.copy(a.emissive); b.emissiveIntensity = a.emissiveIntensity; b.opacity = a.opacity;
+      });
+    });
+    const split = (inBurst ? 0.05 + 0.025 * Math.sin(tAcc * 9 + i) : 0.018) / sc;
+    p.ghost.position.copy(camRight).multiplyScalar(split);
+    p.ghostR.position.copy(camRight).multiplyScalar(-split);
+    (p.ghost.material as THREE.LineBasicMaterial).opacity = 0.6 * p.jam;
+    (p.ghostR.material as THREE.LineBasicMaterial).opacity = 0.45 * p.jam;
+    p.ghost.rotation.copy(p.shells[2].rotation); p.ghostR.rotation.copy(p.shells[2].rotation);
   }
   const locks = [...lockSet];
   while (brackets.length < locks.length) brackets.push(bracket());
