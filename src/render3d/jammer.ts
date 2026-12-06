@@ -3,8 +3,8 @@
  * lag, the player's own traffic included. Aqua.
  *
  * Personality (user): none, on purpose. A passive sentry running its program: always on, never turning toward
- * anything. Its activity is static: erratic interference crackling between its antennas and over the ground, loudest
- * on the traffic it's jamming (user, round 47: "erratic static interference", not clean, immovable rings).
+ * anything. Its activity shows as voice-style waveforms connecting its antennas (round 48), murmuring idle and spiking
+ * with traffic, and on the traffic it's jamming (hitches, tears, a split-off ghost). Nothing on the ground.
  *
  * Body: a lattice radio mast (three legs, cross bracing, open) with a cabinet at its foot. The structure is true; the
  * mess lives in the gear and cabling.
@@ -22,13 +22,12 @@
  *             bent), the lamp on the pipe / II knee-braced arms, straight whips with loading coils, a short omni with
  *             the lamp on its tip / III a lit frame ring joining the arm ends, sleeved whips with lit tips, a taller
  *             omni with lit rings / IV armored arms and mounts, a rotator turning a Yagi, the omni above it, a beacon
- *   bands     jagged static stretched between the whips: I one, broken and sputtering / II three, continuous / III two
- *             rows / IV three rows, dense and steady. Crackle at the whip tips throughout.
+ *   waves     voice-style waveforms connecting the whips: I one, coarse and sagging / II three / III taller, denser,
+ *             a second interleaved layer / IV a third layer, a quicker beat.
  *   panels, cabinet, brick, amps, cables: as round 45-46, refitted to each tier's mast.
- * Grind (IV) shows as load: the amps' heat glow builds, the fans spin faster, the ping readout climbs, static thickens.
+ * Grind (IV) shows as load: the amps' heat glow builds, the fans spin faster, the ping readout climbs, the waves run louder and quicker.
  *
- * Photosensitivity: the static's erratic feel comes from movement and shape (crawling, jumping, tearing); overall
- * brightness holds steady, and each crackle fades in and out over at least a third of a second.
+ * Photosensitivity: the waves change height, never brightness; bars rise and fall smoothly (beats around 1 Hz).
  */
 import * as THREE from 'three';
 import { GEN, at, box, cyl, joint, ring, strut } from './kit';
@@ -69,8 +68,6 @@ const GALV = new THREE.MeshStandardMaterial({ color: '#b3bdc7', metalness: 0.3, 
 /** Radome: pale fiberglass over the panels, whips and the omni. */
 const GLASSFIBER = new THREE.MeshStandardMaterial({ color: '#9aa6b2', metalness: 0.05, roughness: 0.5 });
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const MAX_HITS = 8;
-const _p = new THREE.Vector3();
 
 /** A cable from a to b that sags under its own weight by `droop`; its ends are recorded for the floating check. */
 function cable(a: THREE.Vector3, b: THREE.Vector3, droop: number, r: number, mat: THREE.Material, push?: THREE.Vector3): THREE.Mesh {
@@ -82,41 +79,68 @@ function cable(a: THREE.Vector3, b: THREE.Vector3, droop: number, r: number, mat
   return m;
 }
 
-/* -------------------------------------------------------------------- static */
-// A jagged streak of static between two points: a camera-facing ribbon whose bright line is a noise polyline pinned
-// at both ends. Its shape crawls and re-rolls at irregular moments (about twice a second); its brightness holds.
-const NOISE = `float h11(float n){ return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
-  float vn(float x){ float i = floor(x), f = fract(x); return mix(h11(i), h11(i + 1.0), f) * 2.0 - 1.0; }`;
-const STREAK_VS = `uniform vec3 uA; uniform vec3 uB; uniform float uW; varying vec2 vUv;
+/* -------------------------------------------------------------------- waves */
+// A voice-style waveform connecting two whips (user, round 48: "VOCAL WAVES", clean and smooth, not electricity or a
+// sine): an upright ribbon (a curtain hung between the whips, so the bars stand vertical like the antennas) holding a
+// row of bars round a bright center line. It sits in place, it doesn't travel (user). The bars stand still and only
+// their heights change, smoothly, every frame (no re-rolls, so it never reads as low-fps particles). Idle it murmurs:
+// low, gentle noise. With traffic in range it spikes: the bars jump on faster beats, loudest where a slowly morphing
+// profile peaks, and it rises with how much traffic it's jamming. Extra layers are interleaved bars in a bluer
+// shade, like an overlaid second voice.
+const WAVE_VS = `uniform vec3 uA; uniform vec3 uB; uniform float uW; varying vec2 vUv;
   void main(){
-    vec4 a = modelViewMatrix * vec4(uA, 1.0), b = modelViewMatrix * vec4(uB, 1.0);
-    vec3 d = normalize(b.xyz - a.xyz); vec3 n = normalize(cross(d, vec3(0.0, 0.0, 1.0)));
-    vec4 p = mix(a, b, position.x); p.xyz += n * position.y * uW;
-    vUv = position.xy; gl_Position = projectionMatrix * p;
+    vec3 p = mix(uA, uB, position.x); p.y += position.y * uW;          // an upright curtain between the whips
+    vUv = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }`;
-const STREAK_FS = `uniform vec3 uColor; uniform float uT; uniform float uSeed; uniform float uAmp; uniform float uGap; uniform float uStr; uniform float uCore; uniform float uJump;
+const WAVE_FS = `uniform vec3 uColor; uniform vec3 uColor2; uniform float uT; uniform float uSeed; uniform float uBars; uniform float uAmp;
+  uniform float uStr; uniform float uLayers; uniform float uPh; uniform float uLevel;
   varying vec2 vUv;
-  ${NOISE}
+  float h11(float n){ return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
+  float sn(float x){ float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(h11(i), h11(i + 1.0), f); }
+  // one layer of bars: returns brightness, and how far up its bar this pixel is (for the color)
+  vec2 bars(float x, float y, float N, float shift, float seed, float amp){
+    float u = x * N - shift, k = floor(u), c = (k + 0.5 + shift) / N;
+    if (c <= 0.0 || c >= 1.0) return vec2(0.0);
+    float pin = pow(sin(3.14159 * c), 0.7);
+    // each bar rises and falls in place on its own beats (uPh is a clock that runs faster when the tower is busy)
+    float b1 = 0.5 + 0.5 * sin(uPh * (1.4 + 2.0 * h11(k * 1.73 + seed * 9.1)) + 6.2832 * h11(k * 3.1 + seed));
+    float b2 = 0.5 + 0.5 * sin(uPh * (3.1 + 3.3 * h11(k * 5.7 + seed)) + 6.2832 * h11(k * 2.3 + seed * 2.0));
+    // where along the band it's loud: a profile that morphs in place between two shapes (it never travels)
+    float env = mix(sn(c * 3.4 + seed * 11.0), sn(c * 3.4 + seed * 11.0 + 17.0), 0.5 + 0.5 * sin(uPh * 0.35 + seed));
+    float idle = 0.12 + 0.16 * b1;                          // idle: low, gentle noise
+    float spike = env * env * (0.15 + 0.85 * pow(b1 * b2, 0.7)); // active: peaky spikes, a few tall among many short
+    float h = pin * amp * min(1.0, idle + uLevel * (0.08 + 1.1 * spike));
+    float pxx = fwidth(u), py = fwidth(y);
+    float dx = abs(fract(u) - 0.5), bw = max(0.22, pxx * 0.55);
+    float cov = 1.0 - smoothstep(bw - pxx * 0.5, bw + pxx * 0.5, dx);
+    float ay = abs(y), hh = max(h, py);
+    float vert = 1.0 - smoothstep(hh - py, hh + py, ay);
+    float fade = mix(1.0, 0.45, clamp(ay / hh, 0.0, 1.0));
+    return vec2(cov * vert * fade, clamp(ay / hh, 0.0, 1.0));
+  }
   void main(){
-    float x = vUv.x, env = sin(3.14159 * x);
-    float jump = floor(uT * uJump + 0.6 * sin(uT * 1.37 + uSeed * 5.0));
-    float off = (vn(x * 9.0 + uSeed * 13.0 + jump * 5.31) * 0.65 + vn(x * 23.0 + uSeed * 7.0 - uT * 1.3) * 0.35) * env * uAmp;
-    float dist = abs(vUv.y - off), px = fwidth(vUv.y);
-    float w = max(uCore, px * 0.7);
-    float core = 1.0 - smoothstep(w, w + px * 1.5, dist);
-    float halo = exp(-dist * dist / 0.02) * 0.12;
-    float gap = uGap > 0.0 ? smoothstep(uGap - 0.12, uGap + 0.12, vn(x * 3.0 + uT * 0.45 + uSeed * 3.0) * 0.5 + 0.5) : 1.0;
-    gl_FragColor = vec4(uColor * (core + halo) * gap * uStr, 1.0);
+    float x = vUv.x, y = vUv.y, py = fwidth(y);
+    vec2 a = bars(x, y, uBars, 0.0, uSeed, uAmp);
+    vec3 col = mix(uColor, uColor2, a.y * 0.6) * a.x;
+    if (uLayers > 1.5) { vec2 b = bars(x, y, uBars, 0.5, uSeed + 3.7, uAmp * 0.8); col += mix(uColor2, uColor, 0.25) * b.x * 0.5; }
+    if (uLayers > 2.5) { vec2 b = bars(x, y, uBars * 0.5, 0.25, uSeed + 7.3, uAmp * 1.1); col += uColor2 * b.x * 0.25; }
+    float pin = pow(sin(3.14159 * x), 0.5);
+    float cw = max(0.03, py * 0.6);
+    float line = (1.0 - smoothstep(cw, cw + py * 1.5, abs(y))) * pin;
+    col += uColor * line * 0.7;
+    gl_FragColor = vec4(col * uStr, 1.0);
   }`;
-const STREAK_GEO = (() => { const g = new THREE.PlaneGeometry(1, 2, 40, 1); g.translate(0.5, 0, 0); return g; })();
-type StreakU = { uA: { value: THREE.Vector3 }; uB: { value: THREE.Vector3 }; uW: { value: number }; uColor: { value: THREE.Color }; uT: { value: number }; uSeed: { value: number }; uAmp: { value: number }; uGap: { value: number }; uStr: { value: number }; uCore: { value: number }; uJump: { value: number } };
-function streak(a: THREE.Vector3, b: THREE.Vector3, o: { w: number; amp: number; gap: number; str: number; core: number; jump: number; seed: number }): { m: THREE.Mesh; u: StreakU } {
-  const u: StreakU = {
-    uA: { value: a.clone() }, uB: { value: b.clone() }, uW: { value: o.w }, uColor: { value: COL.clone().multiplyScalar(1.5) }, uT: { value: 0 },
-    uSeed: { value: o.seed }, uAmp: { value: o.amp }, uGap: { value: o.gap }, uStr: { value: o.str }, uCore: { value: o.core }, uJump: { value: o.jump },
+const WAVE_GEO = (() => { const g = new THREE.PlaneGeometry(1, 2, 1, 1); g.translate(0.5, 0, 0); return g; })();
+type WaveU = { uA: { value: THREE.Vector3 }; uB: { value: THREE.Vector3 }; uW: { value: number }; uColor: { value: THREE.Color }; uColor2: { value: THREE.Color }; uT: { value: number }; uSeed: { value: number }; uBars: { value: number }; uAmp: { value: number }; uStr: { value: number }; uLayers: { value: number }; uPh: { value: number }; uLevel: { value: number } };
+type WaveLook = { w: number; bars: number; amp: number; str: number; layers: number; speed: number };
+function wave(a: THREE.Vector3, b: THREE.Vector3, o: WaveLook & { seed: number }): { m: THREE.Mesh; u: WaveU } {
+  const u: WaveU = {
+    uA: { value: a.clone() }, uB: { value: b.clone() }, uW: { value: o.w }, uColor: { value: COL.clone().multiplyScalar(1.5) },
+    uColor2: { value: new THREE.Color('#3f8cff').multiplyScalar(1.3) }, uT: { value: 0 }, uSeed: { value: o.seed }, uBars: { value: o.bars },
+    uAmp: { value: o.amp }, uStr: { value: o.str }, uLayers: { value: o.layers }, uPh: { value: o.seed * 3 }, uLevel: { value: 0 },
   };
-  const mat = new THREE.ShaderMaterial({ uniforms: u, vertexShader: STREAK_VS, fragmentShader: STREAK_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-  const m = new THREE.Mesh(STREAK_GEO, mat); m.frustumCulled = false; m.renderOrder = 3;
+  const mat = new THREE.ShaderMaterial({ uniforms: u, vertexShader: WAVE_VS, fragmentShader: WAVE_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const m = new THREE.Mesh(WAVE_GEO, mat); m.frustumCulled = false; m.renderOrder = 3;
   return { m, u };
 }
 
@@ -132,11 +156,11 @@ export class Jammer extends Tower3D {
   private pingShown = -1;
   private pingTex!: THREE.CanvasTexture;
   private pingCtx!: CanvasRenderingContext2D;
-  private bands: StreakU[] = [];
-  private bandStr: number[] = [];
-  private sparks: { u: StreakU; tip: THREE.Vector3; life: number; t: number }[] = [];
+  private waves: WaveU[] = [];
+  private waveAmp: number[] = [];
+  private waveSpeed: number[] = [];
   private sput = 1;
-  private fieldU!: { uColor: { value: THREE.Color }; uT: { value: number }; uRange: { value: number }; uR: { value: number }; uDens: { value: number }; uN: { value: number }; uHit: { value: THREE.Vector3[] } };
+  private level = 0;
 
   constructor(readonly tier: 1 | 2 | 3 | 4) {
     super();
@@ -537,72 +561,24 @@ export class Jammer extends Tower3D {
       r.add(cable(V(rp.x, rp.y + 0.07, rp.z), cabPt(-cw / 2 + 0.01, 0.03, door - 0.01), 0.03, cab, SHEATH, V(0, 0.01, 0.02)));
     }
 
-    /* ------------------------------------------- static between the whips */
-    // Jagged bands of interference stretched between the three whips (user, round 47), stronger and more mature each
-    // tier: I one, broken and sputtering / II three, continuous / III two rows / IV three rows, dense and steady.
+    /* ------------------------------------------- waves between the whips */
+    // A voice-style waveform connecting each pair of whips (user, round 48), maturing each tier: I one, short and
+    // coarse, sagging on a slow swell (cheap gear) / II three, steadier / III taller, denser, a second voice
+    // interleaved / IV taller again, a third, deeper layer, a quicker beat.
+    // Nothing on the ground (user, round 48: the static field read as a pointless particle projection): the broadcast
+    // shows at the antennas and on the traffic it jams. The range is drawn only when selected or being placed (game UI).
     const at3 = (i: number, f: number) => tips[i].base.clone().addScaledVector(tips[i].dir, tips[i].len * f);
-    const rows = [[0.62], [0.62], [0.45, 0.8], [0.35, 0.6, 0.85]][T - 1];
     const pairs = T === 1 ? [[0, 1]] : [[0, 1], [1, 2], [2, 0]];
-    const look = [
-      { w: 0.02, amp: 0.75, gap: 0.45, str: 0.5, core: 0.07, jump: 2.4 },
-      { w: 0.02, amp: 0.62, gap: 0, str: 0.6, core: 0.075, jump: 2.2 },
-      { w: 0.022, amp: 0.55, gap: 0, str: 0.62, core: 0.085, jump: 2.0 },
-      { w: 0.024, amp: 0.5, gap: 0, str: 0.62, core: 0.09, jump: 1.8 },
+    const look: WaveLook = [
+      { w: 0.04, bars: 9, amp: 0.85, str: 0.75, layers: 1, speed: 0.45 },
+      { w: 0.05, bars: 12, amp: 0.9, str: 0.8, layers: 1, speed: 0.55 },
+      { w: 0.056, bars: 14, amp: 0.92, str: 0.8, layers: 2, speed: 0.6 },
+      { w: 0.062, bars: 16, amp: 0.95, str: 0.8, layers: 3, speed: 0.7 },
     ][T - 1];
     let seed = 0.37;
-    for (const f of rows) for (const [i, j] of pairs) {
-      const s = streak(at3(i, f), at3(j, f), { ...look, seed: (seed += 1.618) });
-      r.add(s.m); this.bands.push(s.u); this.bandStr.push(look.str);
-    }
-    // crackle at the whip tips: short streaks that flicker into being and fade (each over at least a third of a second)
-    const perTip = [2, 3, 3, 4][T - 1];
-    for (const tp of tips) for (let k = 0; k < perTip; k++) {
-      const s = streak(V(0, 0, 0), V(0, 0, 0), { w: 0.008, amp: 0.7, gap: 0, str: 0, core: 0.12, jump: 2.5, seed: (seed += 1.618) });
-      r.add(s.m);
-      this.sparks.push({ u: s.u, tip: tp.base.clone().addScaledVector(tp.dir, tp.len), life: 0.4 + Math.random() * 0.5, t: Math.random() });
-    }
-
-    /* ------------------------------------------- the field: faint static */
-    // No drawn edge and no rings (user, round 47: they read as a selection and as dead, clean rings): the field shows
-    // only through the static it throws on the ground, strongest near the mast, fading out to a frayed edge that jitters
-    // at the range, and gathering into a dense knot round every packet it's jamming. Fine grain at low contrast; its
-    // overall brightness holds steady.
-    {
-      const g = new THREE.PlaneGeometry(2, 2); g.rotateX(-Math.PI / 2);
-      const S = this.range * 1.1;
-      this.fieldU = {
-        uColor: { value: COL.clone() }, uT: { value: 0 }, uRange: { value: S }, uR: { value: this.range }, uDens: { value: [0.55, 0.75, 0.9, 1][T - 1] }, uN: { value: 0 },
-        uHit: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector3()) },
-      };
-      const mat = new THREE.ShaderMaterial({
-        uniforms: this.fieldU,
-        vertexShader: 'varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: `uniform vec3 uColor; uniform float uT; uniform float uRange; uniform float uR; uniform float uDens; uniform int uN; uniform vec3 uHit[${MAX_HITS}];
-          varying vec2 vP;
-          ${NOISE}
-          float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-          void main(){
-            vec2 w = vP * uRange; float d = length(w), ang = atan(w.y, w.x);
-            float tq = floor(uT * 12.0);                                   // the grain re-rolls 12 times a second
-            float fr = 0.9 + 0.06 * (vn(ang * 5.0 + uT * 0.35) * 0.5 + 0.5) + 0.05 * vn(ang * 23.0 + floor(uT * 3.0) * 0.37);
-            float e = uR * fr;                                            // a frayed edge that jitters
-            float fall = (1.0 - smoothstep(e * 0.3, e, d)) * smoothstep(0.18, 0.34, d);
-            float knot = 0.0;
-            for (int i = 0; i < ${MAX_HITS}; i++) {
-              if (i >= uN) break;
-              float rr = length(w - uHit[i].xy * uRange);
-              knot = max(knot, uHit[i].z * exp(-rr * rr / 0.014));
-            }
-            float n = h21(floor(w / 0.02) + tq * vec2(17.3, 9.1));
-            float grain = step(1.0 - (uDens * fall * 0.035 + knot * 0.35), n);
-            float row = floor(w.y / 0.022), tr = floor(uT * 3.5 + h11(row) * 3.0);    // short tear lines jumping between rows
-            float tear = step(0.985, h11(row * 3.1 + tr * 7.7)) * step(0.55, h11(floor(w.x / 0.22) + row * 1.3 + tr));
-            float a = grain * (0.15 + 0.25 * knot) + tear * (fall * 0.07 + knot * 0.2) + knot * 0.04;
-            gl_FragColor = vec4(uColor * a, 1.0);
-          }`,
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      });
-      const m = at(new THREE.Mesh(g, mat), 0, 0.006, 0, r); m.scale.setScalar(S); m.renderOrder = 2;
+    for (const [i, j] of pairs) {
+      const s = wave(at3(i, 0.62), at3(j, 0.62), { ...look, seed: (seed += 1.618) });
+      r.add(s.m); this.waves.push(s.u); this.waveAmp.push(look.amp); this.waveSpeed.push(look.speed);
     }
   }
 
@@ -624,36 +600,23 @@ export class Jammer extends Tower3D {
     this.locks.length = 0;
     if (this.tier === 4) this.grind = near ? Math.min(1, this.grind + dt * 0.18) : Math.max(0, this.grind - dt * 0.5);
     const g = this.grind;
-    // tier I is cheap gear: its static sputters, sagging and dropping out on a slow, uneven swell (never a flicker)
-    if (this.tier === 1) { const s = Math.sin(t * 0.9) * 0.6 + Math.sin(t * 2.3 + 1.1) * 0.4; this.sput = 0.35 + 0.65 * THREE.MathUtils.smoothstep(s, -0.6, 0.4); }
-    for (let i = 0; i < this.bands.length; i++) { const u = this.bands[i]; u.uT.value = t; u.uStr.value = this.bandStr[i] * this.sput * (1 + 0.3 * g); }
-    for (const s of this.sparks) {
-      s.t += dt / s.life;
-      if (s.t >= 1) { // a new crackle somewhere round the tip
-        s.t = 0; s.life = 0.35 + Math.random() * 0.55;
-        const a = s.tip.clone().add(V((Math.random() - 0.5) * 0.05, (Math.random() - 0.3) * 0.04, (Math.random() - 0.5) * 0.05));
-        const dir = V(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(0.016 + Math.random() * 0.02);
-        s.u.uA.value.copy(a); s.u.uB.value.copy(a).add(dir); s.u.uSeed.value = Math.random() * 50;
-      }
-      s.u.uT.value = t;
-      s.u.uStr.value = Math.sin(Math.PI * s.t) * 0.9 * this.sput;
-    }
-    // the field: where each jammed packet is (in the plane's unit space)
-    const U = this.fieldU, n = Math.min(MAX_HITS, targets.length), sc = U.uRange.value;
-    U.uT.value += dt; U.uN.value = n;
-    U.uDens.value = [0.55, 0.75, 0.9, 1][this.tier - 1] * this.sput * (1 + 0.6 * g);
-    for (let i = 0; i < n; i++) {
-      this.root.worldToLocal(_p.copy(targets[i]));
-      const dist = Math.hypot(_p.x, _p.z);
-      U.uHit.value[i].set(_p.x / sc, _p.z / sc, Math.min(1, Math.max(0, (this.range - dist) / 0.25))); // fades in as it crosses the edge
+    // how hard it's working: rises quickly with the traffic in range (more packets, louder), settles back slowly
+    const want = Math.min(1, targets.length * 0.45);
+    this.level += (want - this.level) * Math.min(1, dt * (want > this.level ? 5 : 1.2));
+    // tier I is cheap gear: its signal sags on a slow, uneven swell (never a flicker)
+    if (this.tier === 1) { const s = Math.sin(t * 0.9) * 0.6 + Math.sin(t * 2.3 + 1.1) * 0.4; this.sput = 0.45 + 0.55 * THREE.MathUtils.smoothstep(s, -0.6, 0.4); }
+    for (let i = 0; i < this.waves.length; i++) {
+      const u = this.waves[i];
+      u.uT.value = t; u.uAmp.value = this.waveAmp[i] * this.sput * (1 + 0.12 * g); u.uLevel.value = Math.min(1, this.level + 0.3 * g);
+      u.uPh.value += dt * this.waveSpeed[i] * (1.6 + 2.2 * this.level + g); // the beat quickens when busy
     }
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
     // the Yagi turns round smoothly at one steady rate (about 12 s a turn), never toward anything
     if (this.yagi) this.yagi.rotation.y += dt * 0.52;
     // the readout shows the latency it's inflicting on whatever is in the field
-    const want = near ? 40 + 30 * this.tier + 700 * g : 12;
-    this.ping += (want - this.ping) * Math.min(1, dt * 0.9);
+    const wantPing = near ? 40 + 30 * this.tier + 700 * g : 12;
+    this.ping += (wantPing - this.ping) * Math.min(1, dt * 0.9);
     this.drawPing();
   }
 }
