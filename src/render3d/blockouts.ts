@@ -124,7 +124,7 @@ abstract class Blockout extends Tower3D {
     this.cell = new Tesseract(ROLE.area, CELL, dims);
   }
   /** The family's layered plinth, chamfered-square. Returns the top height. */
-  protected plinth(full = true): number {
+  protected plinth(full = true, kind: 'base' | 'cluster1' | 'cluster2' | 'remote1' | 'remote2' = 'base'): number {
     const r = this.root;
     if (!full) { // the first tier stands on the upper two layers only
       at(chamfered(0.62, 0.045, 0.1, GEN.gunmetal), 0, 0, 0, r);
@@ -138,7 +138,55 @@ abstract class Blockout extends Tower3D {
     at(chamfered(0.62, 0.045, 0.1, GEN.gunmetal), 0, 0.03, 0, r);
     joint(at(chamfered(0.624, 0.004, 0.1, this.inlay), 0, 0.05, 0, r));
     at(chamfered(0.44, 0.04, 0.07, GEN.armor), 0, 0.075, 0, r);
+    if (kind !== 'base') this.branchBase(kind);
     return 0.115;
+  }
+  /**
+   * The base reforms with each branch tier (user, round 47: it used to gain a layer at Sandbox II and then never change,
+   * branches included). Cluster stores cells: armored lockers on the bottom layer's corners, each showing a folded cell
+   * behind dark glass; Hive joins them with magazine bins along every side. Remote braces against recoil: hydraulic
+   * outriggers from the middle layer's corners down to foot pads; Breach makes them heavy, twin-beamed and bolted.
+   */
+  private branchBase(kind: 'cluster1' | 'cluster2' | 'remote1' | 'remote2'): void {
+    const r = this.root, cellCol = ROLE.area.clone().multiplyScalar(1.6);
+    const stored = (parent: THREE.Object3D, x: number, y: number, z: number) => {
+      const c = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(0.026, 0.026, 0.026)), new THREE.LineBasicMaterial({ color: cellCol.clone().multiplyScalar(1.5) }));
+      c.rotation.set(0.5, 0.6, 0); at(c, x, y, z, parent);
+    };
+    for (let k = 0; k < 4; k++) {
+      const a = (k * 90 + 45) * D2R;
+      const g = at(new THREE.Group(), Math.sin(a) * 0.405, 0.03, Math.cos(a) * 0.405, r); g.rotation.y = a;
+      if (kind === 'cluster1' || kind === 'cluster2') {
+        joint(at(box(0.12, 0.068, 0.085, GEN.armor, 0.007), 0, 0, 0, g)); // the locker
+        joint(at(box(0.07, 0.042, 0.004, GEN.darkGlass, 0.002), 0, 0.012, 0.0425, g)); // its window
+        joint(at(box(0.078, 0.004, 0.004, this.inlay, 0.001), 0, 0.058, 0.043, g)); // lit strip over it
+        stored(g, 0, 0.033, 0.028);
+        for (const sx of [-1, 1]) joint(at(box(0.01, 0.07, 0.09, GEN.trim, 0.002), sx * 0.058, -0.001, 0, g)); // bands
+      } else {
+        const T2 = kind === 'remote2';
+        // a hinge block on the middle layer's corner, a beam down to a pad, a ram braced under it
+        const hinge = new THREE.Vector3(0, 0.03, -0.055), pad = new THREE.Vector3(0, -0.0, 0.05);
+        joint(at(box(0.06, 0.05, 0.03, GEN.gunmetal, 0.004), 0, 0, -0.06, g));
+        joint(at(cyl(T2 ? 0.04 : 0.032, T2 ? 0.012 : 0.009, GEN.gunmetal, 16), pad.x, 0, pad.z, g)); // foot pad
+        joint(at(ring(T2 ? 0.04 : 0.032, 0.0025, this.inlay, 20), pad.x, T2 ? 0.006 : 0.0045, pad.z, g)); // its lit rim
+        if (T2) for (let b = 0; b < 4; b++) { const ba = (b * 90 + 45) * D2R; joint(at(cyl(0.005, 0.016, GEN.trim, 6), Math.sin(ba) * 0.026, 0, pad.z + Math.cos(ba) * 0.026, g)); } // bolted down
+        const foot = pad.clone().add(new THREE.Vector3(0, T2 ? 0.012 : 0.009, 0));
+        for (const sx of T2 ? [-0.014, 0.014] : [0]) {
+          const bm = joint(strut(hinge.clone().add(new THREE.Vector3(sx, 0, 0)), foot.clone().add(new THREE.Vector3(sx, 0.004, -0.01)), T2 ? 0.011 : 0.01, GEN.trim)); g.add(bm);
+        }
+        const ramA = new THREE.Vector3(0, 0.012, -0.045), ramB = foot.clone().add(new THREE.Vector3(0, 0.006, -0.012));
+        g.add(joint(strut(ramA, ramB, 0.006, GEN.gunmetal)));
+        if (T2) g.add(joint(strut(ramA.clone().lerp(ramB, 0.35), ramA.clone().lerp(ramB, 0.45), 0.0055, this.inlay))); // lit band on the ram
+        joint(at(box(0.03, 0.004, 0.003, this.inlay, 0.001), 0, 0.03, -0.0445, g)); // status light on the hinge
+      }
+    }
+    if (kind === 'cluster2') for (let k = 0; k < 4; k++) { // Hive: magazine bins along every side, joining the lockers
+      const a = k * 90 * D2R;
+      const g = at(new THREE.Group(), Math.sin(a) * 0.37, 0.03, Math.cos(a) * 0.37, r); g.rotation.y = a;
+      joint(at(box(0.36, 0.042, 0.06, GEN.armor, 0.005), 0, 0, 0, g));
+      for (const x of [-0.11, 0, 0.11]) { joint(at(box(0.07, 0.024, 0.004, GEN.darkGlass, 0.002), x, 0.01, 0.03, g)); stored(g, x, 0.022, 0.015); }
+      joint(at(box(0.32, 0.004, 0.003, this.inlay, 0.001), 0, 0.038, 0.0305, g));
+    }
   }
   /** The armored column with vents and conduits, and four solid buttress fins flaring into the plinth. */
   protected column(y: number, w: number, h: number, finH: number, foot = 0.27, top = 0): number {
@@ -410,7 +458,7 @@ export class SandboxMortar extends Blockout {
     const tr = this.turret, g = this.gun;
     const big = stage !== 'mk1', pod = stage === 'cluster1' || stage === 'cluster2';
     this.range = stage === 'mk1' ? 3.5 : stage === 'mk2' ? 4 : 4.5;
-    let y = this.plinth(P.full);
+    let y = this.plinth(P.full, stage === 'cluster1' || stage === 'cluster2' ? stage : 'base');
     y = this.column(y, P.col[0], P.col[1], P.col[2], 0.27, P.col[0] * 0.8);
     const floor = this.mount(y, P.mount[0], P.mount[1], P.mount[2], P.mount[3]);
     const AX = floor + P.ax;
@@ -709,7 +757,7 @@ export class RemoteRailgun extends Blockout {
     const T2 = tier === 2, END = (this.END = T2 ? 0.56 : 0.42);
     this.range = T2 ? 5.5 : 5;
     const tr = this.turret, gun = this.gun, sl = this.slide;
-    let y = this.plinth();
+    let y = this.plinth(true, T2 ? 'remote2' : 'remote1');
     y = this.column(y, T2 ? 0.28 : 0.26, 0.1, 0.1, 0.27, 0.22);
     const floor = this.mount(y, T2 ? 0.56 : 0.52, 0.3, T2 ? 0.28 : 0.26);
     const AX = floor + 0.19;
@@ -986,6 +1034,13 @@ export class PanopticonBlockout extends Inspector {
       const path = [p3.clone().add(up), p2.clone().add(out), p1.clone().add(up), p0.clone().add(up), brace];
       let L = 0; for (let k = 1; k < path.length; k++) L += path[k].distanceTo(path[k - 1]);
       this.arms.push({ th, path, len: L });
+    }
+    // the base reforms here too (user, round 47): the foot's six corners are clamped down by armored corner shoes
+    for (let k = 0; k < 6; k++) {
+      const a = k * 60 * D2R, sh = at(new THREE.Group(), Math.sin(a) * 0.474, 0, Math.cos(a) * 0.474, r); sh.rotation.y = a;
+      joint(at(box(0.075, 0.046, 0.056, GEN.armor, 0.006), 0, 0, 0, sh));
+      for (const sx of [-1, 1]) joint(at(cyl(0.007, 0.008, GEN.trim, 8), sx * 0.022, 0.046, 0, sh));
+      joint(at(box(0.04, 0.005, 0.003, lit, 0.001), 0, 0.026, 0.0285, sh));
     }
     for (let i = 0; i < 12; i++) {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: ROLE.dmg.clone().multiplyScalar(2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
