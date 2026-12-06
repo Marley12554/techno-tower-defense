@@ -298,26 +298,48 @@ function buildWorld(): void {
 }
 
 /* ---------------------------------------------------------- test packets */
+// Each shell face carries its own outward direction and a random seed, so exposed shells can split apart face by face.
+function faceted(geo: THREE.BufferGeometry, k: number): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo, pos = g.getAttribute('position'), n = pos.count;
+  const dir = new Float32Array(n * 3), seed = new Float32Array(n), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let f = 0; f < n; f += 3) {
+    a.fromBufferAttribute(pos, f); b.fromBufferAttribute(pos, f + 1); c.fromBufferAttribute(pos, f + 2);
+    const d = a.add(b).add(c).normalize(), r = Math.abs(Math.sin((f + 1) * 12.9898 + k * 78.233) * 43758.5453) % 1;
+    for (let v = 0; v < 3; v++) { dir.set([d.x, d.y, d.z], (f + v) * 3); seed[f + v] = r; }
+  }
+  g.setAttribute('aFace', new THREE.BufferAttribute(dir, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  return g;
+}
+// Exposed (in an amplifying field, Jammer III on; user, round 49: lit edges made it look armored): the shell plates
+// split apart from each other and jitter, uneven, so the core shows through the gaps.
+function exposable(m: THREE.MeshStandardMaterial, u: { uOpen: { value: number }; uT: { value: number } }): void {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uOpen = u.uOpen; sh.uniforms.uT = u.uT;
+    sh.vertexShader = 'attribute vec3 aFace; attribute float aSeed; uniform float uOpen; uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float jt = sin(uT * 29.0 + aSeed * 40.0) * sin(uT * 17.0 + aSeed * 13.0);
+      transformed += aFace * uOpen * (0.025 + 0.045 * aSeed + 0.012 * jt);`);
+  };
+  m.customProgramCacheKey = () => 'exposable';
+}
+
 // Invincible: hits strip layers, layers regrow, nothing dies. Shows layered health without emptying the board.
-interface Packet { g: THREE.Group; core: THREE.Mesh; coreMat: THREE.MeshStandardMaterial; shells: THREE.Mesh[]; mats: THREE.MeshStandardMaterial[]; cracks: THREE.LineSegments[]; exposed: number; ghost: THREE.LineSegments; ghostR: THREE.LineSegments; jam: number; slices: Slice[]; cuts: number[]; burst: number; burstIn: number; reroll: number; shadow: THREE.Mesh; pool: THREE.Mesh; layers: number; hits: number; regrow: number; dist: number; pos: THREE.Vector3 }
+interface Packet { g: THREE.Group; core: THREE.Mesh; coreMat: THREE.MeshStandardMaterial; shells: THREE.Mesh[]; mats: THREE.MeshStandardMaterial[]; expose: { uOpen: { value: number }; uT: { value: number } }; exposed: number; lag: number; jit: THREE.Vector3; ghost: THREE.LineSegments; ghostR: THREE.LineSegments; jam: number; slices: Slice[]; cuts: number[]; burst: number; burstIn: number; reroll: number; shadow: THREE.Mesh; pool: THREE.Mesh; layers: number; hits: number; regrow: number; dist: number; pos: THREE.Vector3 }
 interface Slice { g: THREE.Group; meshes: THREE.Mesh[]; lo: THREE.Plane; hi: THREE.Plane; off: number }
 const packets: Packet[] = [];
 const SLICES = 5;
-const camRight = new THREE.Vector3();
+const camRight = new THREE.Vector3(), _gv = new THREE.Vector3();
 for (let i = 0; i < 4; i++) { // packet 0 alone, or a convoy of four with SWARM on
   const g = new THREE.Group();
   const coreMat = glow(ROLE.hot, 3.2);
   const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.055, 0), coreMat);
   g.add(core);
-  const shells: THREE.Mesh[] = [], mats: THREE.MeshStandardMaterial[] = [], cracks: THREE.LineSegments[] = [];
+  const shells: THREE.Mesh[] = [], mats: THREE.MeshStandardMaterial[] = [];
+  const expose = { uOpen: { value: 0 }, uT: { value: 0 } };
   for (let k = 0; k < 3; k++) {
     const m = new THREE.MeshStandardMaterial({ color: '#2a0b0d', emissive: ROLE.hot, emissiveIntensity: 0.9 - k * 0.2, transparent: true, opacity: 0.42 - k * 0.08, metalness: 0.2, roughness: 0.3, depthWrite: false });
-    const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.1 + k * 0.055, 0), m);
+    exposable(m, expose);
+    const s = new THREE.Mesh(faceted(new THREE.OctahedronGeometry(0.1 + k * 0.055, 0), k), m);
     mats.push(m); shells.push(s); g.add(s);
-    // exposed by a Mk III Throttler: the shell's seams crack open in violet
-    const cr = new THREE.LineSegments(new THREE.EdgesGeometry(s.geometry), new THREE.LineBasicMaterial({ color: ROLE.sup.clone().multiplyScalar(1.6), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-    cr.scale.setScalar(1.01);
-    s.add(cr); cracks.push(cr);
   }
   // jammed by a Jammer: a ghost of the outer shell splits off sideways in the Jammer's color (signal interference)
   const ghost = new THREE.LineSegments(new THREE.EdgesGeometry(shells[2].geometry), new THREE.LineBasicMaterial({ color: JAMMER_COL.clone().multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -331,14 +353,15 @@ for (let i = 0; i < 4; i++) { // packet 0 alone, or a convoy of four with SWARM 
     const lo = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hi = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
     const sg = new THREE.Group(); sg.visible = false;
     const meshes = [core, ...shells].map((m) => {
-      const mat = (m.material as THREE.Material).clone(); mat.clippingPlanes = [lo, hi];
+      const mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.clippingPlanes = [lo, hi];
+      if (m !== core) exposable(mat, expose);
       const c = new THREE.Mesh(m.geometry, mat); sg.add(c); return c;
     });
     scene.add(sg); slices.push({ g: sg, meshes, lo, hi, off: 0 });
   }
   const shadow = contactShadow(0.16), pool = lightPool(ROLE.hot, 0.5);
   scene.add(g, shadow, pool);
-  packets.push({ g, core, coreMat, shells, mats, cracks, exposed: 0, ghost, ghostR, jam: 0, slices, cuts: [0, 0.2, 0.4, 0.6, 0.8, 1], burst: 0, burstIn: Math.random(), reroll: 0, shadow, pool, layers: 3, hits: 0, regrow: 0, dist: 0, pos: g.position });
+  packets.push({ g, core, coreMat, shells, mats, expose, exposed: 0, lag: 0, jit: new THREE.Vector3(), ghost, ghostR, jam: 0, slices, cuts: [0, 0.2, 0.4, 0.6, 0.8, 1], burst: 0, burstIn: Math.random(), reroll: 0, shadow, pool, layers: 3, hits: 0, regrow: 0, dist: 0, pos: g.position });
 }
 
 /* ----------------------------------------------------------------- effects */
@@ -605,7 +628,7 @@ function frame(now: number): void {
   const visible: Packet[] = [];
   packets.forEach((p, i) => {
     p.dist = i === 0 ? p.dist + dt * 1.15 : packets[0].dist - i * 0.55; // the convoy follows packet 0
-    along(p.dist, p.pos);
+    along(p.dist - p.lag * p.jam, p.pos); // jammed: snapped back in a glitch burst, then rubber-bands forward
     p.pos.y = 0.28 + Math.sin(tAcc * 3 + p.dist) * 0.025;
     const show = hostiles && (swarm || i === 0) && !inTunnel(p.pos);
     p.g.visible = p.shadow.visible = p.pool.visible = show;
@@ -630,11 +653,11 @@ function frame(now: number): void {
     s.tower.update(dt, tAcc, solo === null || slots[solo] === s ? ts : []);
     for (const l of s.tower.locks) lockSet.add(l);
   }
-  // malware inside a Mk III Throttler's falling light is exposed: shells loosen, seams crack open in violet
+  // malware inside an amplifying field (Jammer III on) is exposed: its shell plates split apart and jitter
   for (const p of packets) {
     const amp = slots.some((s) => (s.tower as unknown as { amplifies?: boolean; alert: number }).amplifies && (s.tower as unknown as { alert: number }).alert > 0.5 && Math.hypot(p.pos.x - s.x, p.pos.z - s.z) <= s.tower.range && (solo === null || slots[solo] === s));
     p.exposed += ((amp ? 1 : 0) - p.exposed) * Math.min(1, dt * 3);
-    p.shells.forEach((sh, k) => { sh.scale.setScalar(1 + 0.07 * p.exposed); (p.cracks[k].material as THREE.LineBasicMaterial).opacity = 0.9 * p.exposed; });
+    p.expose.uOpen.value = p.exposed; p.expose.uT.value = tAcc;
   }
   // malware inside a Jammer's field glitches (user, round 49: the old snaps only read as rubber banding): in bursts its
   // body tears into horizontal slices that jump sideways and re-cut a few times, and its color channels come apart (an
@@ -644,14 +667,21 @@ function frame(now: number): void {
   for (const [i, p] of packets.entries()) {
     const jammed = slots.some((s) => (s.tower as unknown as { jams?: boolean }).jams && Math.hypot(p.pos.x - s.x, p.pos.z - s.z) <= s.tower.range && (solo === null || slots[solo] === s));
     p.jam += ((jammed ? 1 : 0) - p.jam) * Math.min(1, dt * 4);
+    const ex = p.exposed;
     p.burstIn -= dt; p.burst -= dt;
-    if (p.burstIn <= 0) { p.burst = 0.14 + Math.random() * 0.2; p.burstIn = p.burst + 0.3 + Math.random() * 0.7; p.reroll = 0; }
+    p.lag *= Math.exp(-dt * 3.2); // rubber-bands back up to where it should be
+    if (p.burstIn <= 0) {
+      p.burst = 0.14 + Math.random() * 0.2 + 0.08 * ex; p.burstIn = p.burst + (0.3 + Math.random() * 0.7) * (1 - 0.5 * ex); p.reroll = 0;
+      if (p.jam > 0.4) p.lag = (0.1 + Math.random() * 0.06) * (1 + 0.3 * ex); // the snap back, inside the burst
+    }
     const inBurst = p.burst > 0 && p.jam > 0.4 && p.g.visible;
+    // exposed traffic jitters all the time
+    if (ex > 0.01) { p.jit.set(Math.sin(tAcc * 31 + i * 3) * Math.sin(tAcc * 13 + i), Math.sin(tAcc * 27 + i * 5) * 0.5, Math.sin(tAcc * 23 + i * 7) * Math.sin(tAcc * 11)); p.pos.addScaledVector(p.jit, 0.012 * ex * p.jam); }
     if (inBurst && (p.reroll -= dt) <= 0) { // re-cut: uneven slices, some thrown sideways, some left in place
       p.reroll = 0.07 + Math.random() * 0.05;
       const c = [0, 1]; for (let k = 1; k < SLICES; k++) c.push(0.1 + Math.random() * 0.8);
       p.cuts = c.sort((a, b) => a - b);
-      for (const sl of p.slices) sl.off = Math.random() < 0.35 ? 0 : (Math.random() < 0.5 ? -1 : 1) * (0.03 + Math.random() * 0.07);
+      for (const sl of p.slices) sl.off = Math.random() < 0.35 - 0.15 * ex ? 0 : (Math.random() < 0.5 ? -1 : 1) * (0.03 + Math.random() * 0.07) * (1 + 0.6 * ex);
     }
     p.core.visible = !inBurst;
     if (inBurst) for (const sh of p.shells) sh.visible = false;
@@ -670,11 +700,14 @@ function frame(now: number): void {
         b.emissive.copy(a.emissive); b.emissiveIntensity = a.emissiveIntensity; b.opacity = a.opacity;
       });
     });
+    // the color channels come apart; in a burst the aqua one is left behind where the packet should be (the
+    // afterimage it was snapped back from), so the rubber band reads as the glitch it is
     const split = (inBurst ? 0.05 + 0.025 * Math.sin(tAcc * 9 + i) : 0.018) / sc;
-    p.ghost.position.copy(camRight).multiplyScalar(split);
     p.ghostR.position.copy(camRight).multiplyScalar(-split);
-    (p.ghost.material as THREE.LineBasicMaterial).opacity = 0.6 * p.jam;
-    (p.ghostR.material as THREE.LineBasicMaterial).opacity = 0.45 * p.jam;
+    p.ghost.position.copy(camRight).multiplyScalar(split);
+    if (p.lag * p.jam > 0.005) { along(p.dist, _gv); _gv.y = p.pos.y; p.ghost.position.add(_gv.sub(p.pos).divideScalar(sc)); }
+    (p.ghost.material as THREE.LineBasicMaterial).opacity = (inBurst ? 0.65 : 0.15 + 0.4 * Math.min(1, p.lag * 8)) * p.jam;
+    (p.ghostR.material as THREE.LineBasicMaterial).opacity = (inBurst ? 0.5 : 0.12) * p.jam;
     p.ghost.rotation.copy(p.shells[2].rotation); p.ghostR.rotation.copy(p.shells[2].rotation);
   }
   const locks = [...lockSet];

@@ -162,7 +162,7 @@ function waveBand(a: THREE.Vector3, b: THREE.Vector3, o: { w: number; bars: numb
 // round the range, on the ground: the center line is the range itself; the lines stand out across it, radially.
 // Lines facing a packet it's jamming spike hardest. A faint tint inside shows the area it covers.
 const MAX_HITS = 8;
-const RING_FS = `uniform float uClock; uniform float uLevel; uniform float uSeed; uniform float uR; uniform float uH; uniform float uSpace; uniform float uStr;
+const RING_FS = `uniform float uClock; uniform float uLevel; uniform float uSeed; uniform float uR; uniform float uH; uniform float uSpace; uniform float uStr; uniform float uLayers;
   uniform float uN; uniform vec3 uHit[${MAX_HITS}];
   varying vec2 vP;
   ${WAVE_LIB}
@@ -180,11 +180,15 @@ const RING_FS = `uniform float uClock; uniform float uLevel; uniform float uSeed
       boost = max(boost, uHit[i].y * exp(-dd * dd / 0.09));
     }
     float lv = clamp(max(uLevel * 0.5, boost), 0.0, 1.0);
-    vec3 col = wave(u, pxu, y, py, N, 1.0, uClock, lv, uSeed, 7.0, 0.3, 0.03);
+    // the edge of interference, not a neon tube: no bright center line, no glow, dimmer than the bloom threshold, a
+    // little desaturated, softening away from the range line; dense lines like the antennas' waves (two voices from II)
+    vec3 col = wave(u, pxu, y, py, N, 1.0, uClock, lv, uSeed, 7.0, 0.05, 0.0);
+    if (uLayers > 1.5) { float u2 = u * 1.37 + 0.31; col += 0.5 * wave(u2, pxu * 1.37, y, py, N * 1.37, 1.0, uClock * 1.1, lv, uSeed + 4.1, 9.0, 0.0, 0.0); }
+    col = mix(col, vec3(dot(col, vec3(0.33))), 0.25) * (1.0 - 0.65 * min(1.0, abs(y)));
     float fill = smoothstep(uR * 0.35, uR, d) * (1.0 - smoothstep(uR - uH * 0.3, uR, d)) * 0.035;
     gl_FragColor = vec4((col + vec3(0.0, 0.85, 1.0) * fill) * uStr, 1.0);
   }`;
-type RingU = { uClock: { value: number }; uLevel: { value: number }; uSeed: { value: number }; uR: { value: number }; uH: { value: number }; uSpace: { value: number }; uStr: { value: number }; uN: { value: number }; uHit: { value: THREE.Vector3[] } };
+type RingU = { uClock: { value: number }; uLevel: { value: number }; uSeed: { value: number }; uR: { value: number }; uH: { value: number }; uSpace: { value: number }; uStr: { value: number }; uLayers: { value: number }; uN: { value: number }; uHit: { value: THREE.Vector3[] } };
 
 export class Jammer extends Tower3D {
   readonly amplifies: boolean;
@@ -624,7 +628,7 @@ export class Jammer extends Tower3D {
       const H = [0.15, 0.17, 0.19, 0.21][T - 1], S = this.range + H + 0.05;
       this.ring = {
         uClock: { value: 0 }, uLevel: { value: 0 }, uSeed: { value: 2.3 + T }, uR: { value: this.range }, uH: { value: H },
-        uSpace: { value: [0.07, 0.058, 0.048, 0.04][T - 1] }, uStr: { value: [0.5, 0.52, 0.55, 0.55][T - 1] }, uN: { value: 0 },
+        uSpace: { value: [0.022, 0.019, 0.016, 0.014][T - 1] }, uStr: { value: [0.3, 0.32, 0.34, 0.34][T - 1] }, uLayers: { value: T === 1 ? 1 : 2 }, uN: { value: 0 },
         uHit: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector3()) },
       };
       const g = new THREE.PlaneGeometry(2 * S, 2 * S); g.rotateX(-Math.PI / 2);
