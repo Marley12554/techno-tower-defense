@@ -220,8 +220,12 @@ export class Jammer extends Tower3D {
   private sput = 1;
   private level = 0;
 
-  /** `chunky`: the round 52 side-by-side test, fewer and thicker bays (a designed object, less a real tower). */
-  constructor(readonly tier: 1 | 2 | 3 | 4, chunky = false) {
+  /**
+   * `chunky` (default since round 53, user chose B): stylized to the Inspector's and Sandbox's level, fewer and thicker
+   * members, thicker cables, whips and pipe, so fine realistic detail doesn't make it read as a full-size radio tower
+   * beside them. `false` is the round 52 realistic lattice, kept for comparison.
+   */
+  constructor(readonly tier: 1 | 2 | 3 | 4, chunky = true) {
     super();
     const T = tier, r = this.root;
     this.amplifies = T >= 3;
@@ -277,7 +281,7 @@ export class Jammer extends Tower3D {
       { H: 0.48, nB: 4, R0: 0.17, Rt: 0.044 },
       { H: 0.54, nB: 5, R0: 0.18, Rt: 0.044 },
     ][T - 1];
-    if (chunky) P.nB = [1, 2, 2, 3][T - 1]; // the test: fewer, deeper bays
+    if (chunky) P.nB = [2, 2, 3, 3][T - 1]; // fewer, deeper bays (I keeps two, one read as an easel)
     const pier = T >= 3 ? 0.022 : 0;
     const y0 = yDeck + pier, top = y0 + P.H, bay = P.H / P.nB;
     const R = (y: number) => P.R0 - ((P.R0 - P.Rt) * (y - y0)) / P.H;
@@ -344,7 +348,7 @@ export class Jammer extends Tower3D {
       if (T >= 3) joint(at(triLoop((R(top) + 0.022) * 0.5, 0.0025, lit, 0), 0, top + 0.004, 0, r));
     }
     const pipeH = [0.05, 0.07, 0.08, 0.2][T - 1]; // IV: a telescoped pipe lifts the Yagi's sweep clear above the whips
-    const pipeR = T === 1 ? 0.009 : 0.011;
+    const pipeR = (T === 1 ? 0.009 : 0.011) * (chunky ? 1.3 : 1);
     at(cyl(pipeR, pipeH + 0.008, GEN.trim, 12), 0, top + 0.004, 0, r);
     const pipeTop = top + 0.004 + pipeH;
     if (T >= 2) joint(at(cyl(pipeR + 0.006, 0.016, GEN.gunmetal, 12), 0, top + 0.012, 0, r)); // clamp collar
@@ -367,7 +371,7 @@ export class Jammer extends Tower3D {
       by += 0.01;
       const shaft = at(new THREE.Group(), 0, by, 0, g);
       shaft.rotation.x = T === 1 && i === 2 ? 0.4 : 0.08; // splayed a little; on I one got knocked
-      const len = whipLen[i], wr = T === 1 ? 0.0045 : 0.0055;
+      const len = whipLen[i], wr = (T === 1 ? 0.0045 : 0.0055) * (chunky ? 1.5 : 1);
       at(cyl(wr, len, GEN.gunmetalDark, 8), 0, 0, 0, shaft);
       if (T >= 2) { joint(at(cyl(wr + 0.0035, 0.026, GEN.gunmetal, 10), 0, 0, 0, shaft)); joint(at(cyl(wr + 0.006, 0.024, GEN.trim, 12), 0, len * 0.42, 0, shaft)); } // ferrule, loading coil
       if (T >= 2) joint(at(cyl(wr + 0.0068, 0.007, inlay, 12), 0, len * 0.42 + 0.0085, 0, shaft)); // the coil's winding, lit (energized, II on)
@@ -536,8 +540,8 @@ export class Jammer extends Tower3D {
     /* ------------------------------------------- cable management: none */
     // Leads nobody tidied, each connecting two real things. Where a lead is zip-tied along a leg it runs straight and
     // tight against the steel; the mess is in the free spans, which hang in loose loops between the mast and the gear.
-    const cab = [0.009, 0.0095, 0.01, 0.011][T - 1];
-    const tie = (p: THREE.Vector3, a: number) => { const t = joint(at(box(0.02, 0.007, 0.02, GEN.rubber, 0.002), p.x, p.y - 0.0035, p.z, r)); t.rotation.y = a; };
+    const cab = [0.009, 0.0095, 0.01, 0.011][T - 1] * (chunky ? 1.55 : 1);
+    const tie = (p: THREE.Vector3, a: number) => { const t = joint(at(box(0.02 + cab, 0.007 + cab * 0.4, 0.02 + cab, GEN.rubber, 0.002), p.x, p.y - 0.0035, p.z, r)); t.rotation.y = a; };
     const hang = (a: THREE.Vector3, b: THREE.Vector3, rad = cab, push?: THREE.Vector3, sag = 0.32) => r.add(cable(a, b, a.distanceTo(b) * sag, rad, SHEATH, push));
     const along = (la: number, y1: number, y2: number, rad = cab, side = 0) => {
       const n = Math.max(1, Math.round(Math.abs(y2 - y1) / 0.07));
