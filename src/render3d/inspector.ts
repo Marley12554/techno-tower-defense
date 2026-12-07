@@ -32,7 +32,7 @@
  * the stream in as a steady glow that builds, never a per-read flash.
  */
 import * as THREE from 'three';
-import { GEN, ROLE, at, box, cyl, hexFlat, hexX, joint, rankCrest, ring, strut } from './kit';
+import { GEN, ROLE, at, box, cyl, facePanel, hexFlat, hexX, joint, molding, pier, ring, strut } from './kit';
 import { Spring, Tower3D, wrap } from './core';
 import { HoloEye } from './eye';
 
@@ -114,10 +114,6 @@ export class Inspector extends Tower3D {
       this.rim(6, 0.44, y + OCT_H, GEN.trim);
       y += OCT_H;
     }
-    { // the rank crests on every other corner of the bottom layer (shared by every tower; see rankCrest); Panopticon's are IV
-      const crestLit = this.addGlow(col, 1.4, 1.4), cr = T === 3 ? 0.472 : T === 2 ? 0.41 : 0.31, cy = T === 3 ? FOOT_H : T === 2 ? OCT_H : HEX1_H;
-      for (let k = 0; k < 3; k++) { const a = k * 120 * D, c = at(rankCrest(apex ? 4 : T, crestLit, crestLit), Math.sin(a) * cr, cy, Math.cos(a) * cr, r); c.rotation.y = a; }
-    }
     at(hexX(HEX1_R, HEX1_H, GEN.gunmetalDark), 0, y, 0, r);
     joint(at(hexX(HEX1_R + 0.003, 0.005, trimMat), 0, y + 0.014, 0, r)); // inlaid light strip
     this.rim(6, HEX1_R, y + HEX1_H, GEN.trim);
@@ -126,6 +122,21 @@ export class Inspector extends Tower3D {
     joint(at(hexX(HEX2_R + 0.003, 0.007, GEN.trim), 0, y + HEX2_H - 0.01, 0, r));
     this.rim(6, HEX2_R, y + HEX2_H, GEN.trim);
     y += HEX2_H;
+    { // the monument plinth (shared; see molding / pier / facePanel in kit). Panopticon's is tier IV.
+      const R = apex ? 4 : T, plit = this.addGlow(col, 1.4, 1.4), C = 1 / Math.cos(Math.PI / 6);
+      const L: number[][] = []; // [circumradius, y, h]
+      let yy = 0;
+      if (T === 3) { L.push([0.5, 0, FOOT_H]); yy = FOOT_H; }
+      if (T >= 2) { L.push([0.44, yy, OCT_H]); yy += OCT_H; }
+      L.push([HEX1_R, yy, HEX1_H], [HEX2_R, yy + HEX1_H, HEX2_H]);
+      L.forEach(([cr, ly, lh], i) => molding((g, hh, m) => hexX(cr + g * C, hh, m), ly, lh, R, plit, r, { outer: i === 0, bottom: i === 0, top: i === L.length - 1 }));
+      if (R >= 2) { // piers in every other corner of the bottom layer
+        const pr = T === 3 ? 0.47 : 0.395, pb = L[0][2];
+        for (let k = 0; k < 3; k++) { const a = k * 120 * D, p = at(pier(R, y - pb, plit, T === 3 ? 0.04 : 0.045), Math.sin(a) * pr, pb, Math.cos(a) * pr, r); p.rotation.y = a; }
+        const h1 = L[L.length - 2]; // panels on the six faces of the hex under the housing
+        for (let k = 0; k < 6; k++) { const a = (k * 60 + 30) * D, d = hexFlat(h1[0]) + 0.002, p = at(facePanel(R, plit, 0.12, 0.02), Math.sin(a) * d, h1[1] + h1[2] - 0.013, Math.cos(a) * d, r); p.rotation.y = a; }
+      }
+    }
 
     /* ------------------------------------------------- processor housing */
     // what the eye reads is processed here: data runs down the conduit on the front corner into a bay of

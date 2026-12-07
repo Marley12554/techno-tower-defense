@@ -278,70 +278,57 @@ export function wall(r: number, h: number, mat: THREE.Material, inward = false, 
   return m;
 }
 
-/**
- * The rank crest (user, round 51: the bases should grow "royal and grand" with rank, like a game's rank emblems; the
- * one asset every tower shares). A diamond frame with a gem on a short stem stands on each corner of a base's bottom layer (Jammer and Inspector three,
- * Sandbox four), facing out. It grows the way a rank emblem does, by adding structure: I the diamond alone /
- * II a solid swept wing either side with one feather point, and a gem / III a crown spike, a second feather point, lit
- * wing edges / IV a third feather point, crown points flanking the spike, a bigger gem. The shield's point is lit at
- * every tier. Thick faceted plates with straight
- * edges and pointed tips (never leaves), in bright machined metal, lit in the tower's color.
- * Origin at the bottom center of its mounting block; faces +z.
+/*
+ * The monument plinth (user, round 52: the base itself should look royal and grand in how it's built, like a statue or
+ * trophy pedestal; the rank crests read as "moths or alien owls" sitting on it; no human-scale cues such as stairs).
+ * Shared by every tower in its own footprint shape: the tower passes a function that builds one of its base layers
+ * grown outward by a distance, and these add the moldings, corner piers and face panels round its existing layers.
  */
-/** Pale platinum for the crests: low metalness, or it mirrors the dark scene and goes dark (the Jammer's steel lesson). */
-const REGAL = new THREE.MeshStandardMaterial({ color: '#c6d0db', metalness: 0.3, roughness: 0.34 });
-const REGAL_DARK = new THREE.MeshStandardMaterial({ color: '#8d99a6', metalness: 0.3, roughness: 0.38 });
-export function rankCrest(tier: number, lit: THREE.Material, gem: THREE.Material): THREE.Group {
-  const g = new THREE.Group(), s = [1, 1.2, 1.4, 1.6][tier - 1];
-  const plate = (pts: number[][], depth: number, z: number, mat: THREE.Material) => {
-    const sh = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
-    const geo = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: 0.0016, bevelSize: 0.0016, bevelSegments: 1 });
-    const m = joint(finish(new THREE.Mesh(geo, mat))); m.position.z = z; return m;
-  };
-  const strip = (a: number[], b: number[], z: number, parent: THREE.Object3D) => { // a thin lit line from a to b
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const m = joint(new THREE.Mesh(new THREE.BoxGeometry(len, 0.0024, 0.002), lit));
-    m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z); m.rotation.z = Math.atan2(b[1] - a[1], b[0] - a[0]);
-    parent.add(m);
-  };
-  // the mounting block, bolted to the base
-  const K = 1.9, mw = 0.05 * s * K * 0.8; // K: the whole crest's scale (a first pass at 1 read as specks at game zoom)
-  g.add(joint(at(box(mw, 0.016, 0.034, GEN.armor, 0.003), 0, 0, 0)));
-  for (const sx of [-1, 1]) g.add(joint(at(cyl(0.005, 0.005, GEN.trim, 8), sx * mw * 0.38, 0.016, 0.009)));
-  const c = at(new THREE.Group(), 0, 0.015, -0.006, g); c.rotation.x = 0.12; c.scale.setScalar(K); // leaning out a little
-  const w = 0.02 * s, h1 = 0.026 * s, p = 0.016 * s, d = 0.012, H = h1 + p, mid = H * 0.45;
-  // the crest's heart: a diamond frame on a short stem, the gem set in it
-  c.add(plate([[-w * 0.35, 0], [w * 0.35, 0], [w * 0.35, mid * 0.4], [-w * 0.35, mid * 0.4]], d * 0.8, -d * 0.4, REGAL_DARK));
-  c.add(plate([[0, mid * 0.18], [w, mid], [0, H], [-w, mid]], d, -d / 2, REGAL));
-  // a solid swept wing either side (II on): its trailing edge gains a feather point each tier (II one, III two, IV
-  // three), the way a rank emblem's wings grow; one mass per side, so it reads as a wing, not a fan of thorns
-  const n = tier - 1;
-  if (n > 0) {
-    const L = [0, 0.036, 0.046, 0.056][tier - 1] * s, x0 = w * 0.5, yTop = mid + (H - mid) * 0.35, y0 = mid * 0.45;
-    for (const sx of [-1, 1]) {
-      const P0 = [x0 + L, yTop + L * 0.85], Q = [x0 + L * 0.22, y0];
-      const on = (t: number) => [P0[0] + (Q[0] - P0[0]) * t, P0[1] + (Q[1] - P0[1]) * t];
-      const pts: number[][] = [[x0, y0], Q];
-      for (let i = n - 1; i >= 1; i--) { const f = on(i / n); pts.push(on((i + 0.5) / n).map((v, k) => v + (k ? 0.004 * s : -0.004 * s)), [f[0] + L * 0.16, f[1] - L * 0.05]); }
-      pts.push(on(0.5 / n).map((v, k) => v + (k ? 0.004 * s : -0.004 * s)), P0, [x0, yTop]);
-      const mir = pts.map(([x, y]) => [sx * x, y]);
-      c.add(plate(mir, 0.008, -d / 2 - 0.004, REGAL));
-      if (tier >= 3) strip([sx * x0, yTop], [sx * P0[0], P0[1]], -d / 2 - 0.004 + 0.008 + 0.0026, c); // lit leading edge
-      if (tier >= 4) strip([sx * P0[0], P0[1]], [sx * on(0.5 / n)[0], on(0.5 / n)[1]], -d / 2 - 0.004 + 0.008 + 0.0026, c);
-    }
+/** Pale trim for moldings and caps: low metalness, or it mirrors the dark scene and goes dark (the Jammer's steel). */
+export const PALE = new THREE.MeshStandardMaterial({ color: '#b9c4cf', metalness: 0.3, roughness: 0.36 });
+export const PALE_DARK = new THREE.MeshStandardMaterial({ color: '#6f7b88', metalness: 0.35, roughness: 0.4 });
+export type GrowLayer = (grow: number, h: number, mat: THREE.Material) => THREE.Mesh;
+/**
+ * Moldings round one base layer: I a lip on the top layer only / II a lip on every layer and a foot molding under the
+ * bottom one, so each face reads as a recessed band between them / III a lit line under every lip / IV a deeper,
+ * wider cornice on the top layer. `outer`: the layer reaching the footprint's edge, which overhangs less.
+ */
+export function molding(make: GrowLayer, y0: number, h: number, tier: number, lit: THREE.Material, parent: THREE.Object3D, o: { outer?: boolean; bottom?: boolean; top?: boolean } = {}): void {
+  const add = (g: number, hh: number, y: number, mat: THREE.Material) => { const m = joint(make(g, hh, mat)); m.position.y = y; parent.add(m); };
+  // the lip stops just under the layer's top, so the deck stays dark and the lip reads as a pale overhanging rim
+  const big = tier >= 4 && o.top, lh = big ? 0.011 : 0.0075;
+  if (tier >= 2 || o.top) add(o.outer ? 0.004 : big ? 0.016 : 0.01, lh, y0 + h - 0.002 - lh, PALE);
+  if (tier >= 2 && o.bottom) add(o.outer ? 0.003 : 0.007, 0.008, y0, PALE_DARK);
+  if (tier >= 3) add(o.outer ? 0.0025 : big ? 0.01 : 0.006, 0.0025, y0 + h - 0.0045 - lh, lit);
+}
+/**
+ * A corner pier, built into the bottom layer's corner (II on): II a solid post to the deck with a cap / III it rises
+ * above the deck with a base block, a pyramid capstone and a lit line up its outer face / IV a pylon, higher, a stepped
+ * cap and a finial. Origin at its foot (the bottom layer's top); faces +z, outward.
+ */
+export function pier(tier: number, rise: number, lit: THREE.Material, w = 0.05): THREE.Group {
+  const g = new THREE.Group();
+  const H = rise + [0, -0.004, 0.03, 0.075][tier - 1];
+  g.add(joint(at(box(w, H, w, GEN.armor, 0.004), 0, 0, 0)));
+  if (tier >= 3) g.add(joint(at(box(w + 0.012, 0.014, w + 0.012, PALE_DARK, 0.003), 0, 0, 0))); // base block
+  g.add(joint(at(box(w + 0.012, 0.009, w + 0.012, PALE, 0.003), 0, H, 0))); // cap
+  if (tier >= 3) g.add(joint(at(box(0.004, H - 0.03, 0.003, lit, 0.001), 0, 0.018, w / 2 + 0.001))); // lit line up the outer face
+  if (tier === 3) { const c = joint(new THREE.Mesh(new THREE.ConeGeometry((w + 0.006) * 0.72, 0.026, 4), PALE)); c.rotation.y = Math.PI / 4; c.position.y = H + 0.009 + 0.013; c.castShadow = true; g.add(c); }
+  if (tier >= 4) {
+    g.add(joint(at(box(w - 0.006, 0.012, w - 0.006, GEN.armor, 0.003), 0, H + 0.009, 0)));
+    g.add(joint(at(box(w + 0.004, 0.006, w + 0.004, PALE, 0.002), 0, H + 0.021, 0)));
+    const c = joint(new THREE.Mesh(new THREE.ConeGeometry(w * 0.5, 0.04, 4), PALE)); c.rotation.y = Math.PI / 4; c.position.y = H + 0.027 + 0.02; c.castShadow = true; g.add(c);
+    const gm = joint(new THREE.Mesh(new THREE.OctahedronGeometry(0.008, 0), lit)); gm.position.y = H + 0.027 + 0.044; g.add(gm); // the finial's light
+    for (const sx of [-1, 1]) g.add(joint(at(cyl(0.004, 0.004, GEN.trim, 8), sx * (w / 2 + 0.002), 0.014, w / 2 + 0.004)));
   }
-  // the crown spike behind the shield's point, and at IV a crown point either side
-  if (tier >= 3) c.add(plate([[-0.006 * s, H * 0.75], [0.006 * s, H * 0.75], [0, H + 0.03 * s]], 0.008, -d / 2 - 0.004, REGAL));
-  if (tier >= 4) for (const sx of [-1, 1]) {
-    const x = sx * w * 0.85;
-    c.add(plate([[x - 0.004 * s, mid * 1.1], [x + 0.004 * s, mid * 1.1], [x * 1.2, H * 0.92 + 0.012 * s]], 0.007, -d / 2 - 0.003, REGAL));
-  }
-  // the gem, and from III a lit chevron along the shield's point
-  if (tier >= 2) {
-    const gm = joint(new THREE.Mesh(new THREE.OctahedronGeometry((tier >= 4 ? 0.0085 : 0.0065) * s, 0), gem));
-    gm.scale.z = 0.55; gm.position.set(0, mid * 1.05, d / 2 + 0.003); c.add(gm);
-  }
-  for (const sx of [-1, 1]) strip([sx * w * 0.9, mid * 1.02], [0, H * 0.96], d / 2 + 0.0026, c); // the diamond's upper edges lit, every tier
-  if (tier >= 3) for (const sx of [-1, 1]) strip([sx * w * 0.9, mid * 0.98], [0, mid * 0.24], d / 2 + 0.0026, c); // and its lower edges
+  return g;
+}
+/** A recessed panel for a base layer's face (II on): III gains a lit border top and bottom, IV a lit bar across it. Faces +z. */
+export function facePanel(tier: number, lit: THREE.Material, w: number, h: number): THREE.Group {
+  const g = new THREE.Group();
+  g.add(joint(at(box(w, h, 0.004, GEN.gunmetalDark, 0.001), 0, -h / 2, 0)));
+  g.add(joint(at(box(w + 0.006, h + 0.006, 0.002, PALE_DARK, 0.001), 0, -h / 2 - 0.003, -0.002)));
+  if (tier >= 3) for (const sy of [-1, 1]) g.add(joint(at(box(w - 0.004, 0.0022, 0.002, lit, 0.0005), 0, sy * (h / 2 - 0.003) - 0.0011, 0.0025)));
+  if (tier >= 4) g.add(joint(at(box(w * 0.5, 0.003, 0.002, lit, 0.0005), 0, -0.0015, 0.0025)));
   return g;
 }

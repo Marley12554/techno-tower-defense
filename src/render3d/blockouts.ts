@@ -25,7 +25,7 @@
  *   recoils on its slide. Capacitors flank the breech.
  */
 import * as THREE from 'three';
-import { GEN, ROLE, annulus, at, box, cyl, joint, rankCrest, ring, strut, wall } from './kit';
+import { GEN, ROLE, annulus, at, box, cyl, facePanel, joint, molding, pier, ring, strut, wall } from './kit';
 import { Tower3D, turn, wrap } from './core';
 import { Tesseract } from './tesseract';
 import { Inspector, POD_R } from './inspector';
@@ -130,7 +130,7 @@ abstract class Blockout extends Tower3D {
       at(chamfered(0.62, 0.045, 0.1, GEN.gunmetal), 0, 0, 0, r);
       joint(at(chamfered(0.624, 0.004, 0.1, this.inlay), 0, 0.02, 0, r));
       at(chamfered(0.44, 0.04, 0.07, GEN.armor), 0, 0.045, 0, r);
-      this.crests(1, 0.345, 0.045);
+      this.dress(1, [[0.62, 0.1, 0, 0.045], [0.44, 0.07, 0.045, 0.04]], 0.085);
       return 0.085;
     }
     at(chamfered(0.86, 0.03, 0.14, GEN.gunmetalDark), 0, 0, 0, r);
@@ -140,22 +140,28 @@ abstract class Blockout extends Tower3D {
     joint(at(chamfered(0.624, 0.004, 0.1, this.inlay), 0, 0.05, 0, r));
     at(chamfered(0.44, 0.04, 0.07, GEN.armor), 0, 0.075, 0, r);
     if (kind !== 'base') this.branchBase(kind);
-    this.crests(kind === 'base' ? 2 : kind.endsWith('1') ? 3 : 4, 0.47, 0.03);
+    this.dress(kind === 'base' ? 2 : kind.endsWith('1') ? 3 : 4, [[0.86, 0.14, 0, 0.03], [0.62, 0.1, 0.03, 0.045], [0.44, 0.07, 0.075, 0.04]], 0.115);
     return 0.115;
   }
-  /** The rank crests on the four chamfered corners of the bottom layer (shared by every tower; see rankCrest). */
-  private crests(tier: number, rad: number, y: number): void {
-    for (let k = 0; k < 4; k++) {
-      const a = (k * 90 + 45) * D2R, c = at(rankCrest(tier, this.inlay, this.inlay), Math.sin(a) * rad, y, Math.cos(a) * rad, this.root);
-      c.rotation.y = a;
-    }
+  /**
+   * The monument plinth (shared; see molding / pier / facePanel in kit) round the chamfered layers ([width, chamfer,
+   * y, h]): moldings, piers in the bottom layer's four chamfered corners from II, panels on the top layer's faces.
+   */
+  private dress(tier: number, L: number[][], top: number): void {
+    const r = this.root;
+    L.forEach(([w, c, y, h], i) => molding((g, hh, m) => chamfered(w + 2 * g, hh, c + g * 0.83, m), y, h, tier, this.inlay, r, { outer: i === 0, bottom: i === 0, top: i === L.length - 1 }));
+    if (tier < 2) return;
+    const base = L[0][3];
+    for (let k = 0; k < 4; k++) { const a = (k * 90 + 45) * D2R, p = at(pier(tier, top - base, this.inlay, 0.055), Math.sin(a) * 0.44, base, Math.cos(a) * 0.44, r); p.rotation.y = a; }
+    const [tw, , ty, th] = L[L.length - 1];
+    for (let k = 0; k < 4; k++) { const a = k * 90 * D2R, d = tw / 2 + 0.002, p = at(facePanel(tier, this.inlay, 0.14, 0.02), Math.sin(a) * d, ty + th - 0.013, Math.cos(a) * d, r); p.rotation.y = a; }
   }
   /**
    * The base reforms with each branch tier (user, round 47: it used to gain a layer at Sandbox II and then never change,
    * branches included). Cluster stores cells: an armored locker on each side of the bottom layer, showing a folded cell
    * behind dark glass; Hive widens each into a magazine bin with three windows. Remote braces against recoil: hydraulic
    * outriggers from the middle layer's sides down to foot pads; Breach makes them heavy, twin-beamed and bolted. (They
-   * moved from the corners to the sides in round 51, when the corners took the rank crests.)
+   * moved from the corners to the sides in round 51; the corners carry the plinth's piers.)
    */
   private branchBase(kind: 'cluster1' | 'cluster2' | 'remote1' | 'remote2'): void {
     const r = this.root, cellCol = ROLE.area.clone().multiplyScalar(1.6);
@@ -1039,7 +1045,7 @@ export class PanopticonBlockout extends Inspector {
       let L = 0; for (let k = 1; k < path.length; k++) L += path[k].distanceTo(path[k - 1]);
       this.arms.push({ th, path, len: L });
     }
-    // the base reforms here too (user, round 47): armored shoes clamp down the foot's three corners that carry no crest
+    // the base reforms here too (user, round 47): armored shoes clamp down the foot's three corners that carry no pier
     for (let k = 0; k < 3; k++) {
       const a = (k * 120 + 60) * D2R, sh = at(new THREE.Group(), Math.sin(a) * 0.474, 0, Math.cos(a) * 0.474, r); sh.rotation.y = a;
       joint(at(box(0.075, 0.046, 0.056, GEN.armor, 0.006), 0, 0, 0, sh));
