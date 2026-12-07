@@ -25,7 +25,7 @@
  *   recoils on its slide. Capacitors flank the breech.
  */
 import * as THREE from 'three';
-import { GEN, ROLE, annulus, at, box, cyl, facePanel, joint, molding, pier, ring, strut, wall } from './kit';
+import { Foundation, GEN, ROLE, annulus, at, box, cyl, joint, ring, strut, wall } from './kit';
 import { Tower3D, turn, wrap } from './core';
 import { Tesseract } from './tesseract';
 import { Inspector, POD_R } from './inspector';
@@ -144,17 +144,21 @@ abstract class Blockout extends Tower3D {
     return 0.115;
   }
   /**
-   * The monument plinth (shared; see molding / pier / facePanel in kit) round the chamfered layers ([width, chamfer,
-   * y, h]): moldings, piers in the bottom layer's four chamfered corners from II, panels on the top layer's faces.
+   * The shared power foundation (round 53; see Foundation in kit) round the chamfered layers ([width, chamfer, y, h]).
+   * Its conduits run in on the diagonals to the buttress fins' feet; the radiator fins go on the chamfered faces, since
+   * the branches' lockers and outriggers sit on the long ones.
    */
-  private dress(tier: number, L: number[][], top: number): void {
-    const r = this.root;
-    L.forEach(([w, c, y, h], i) => molding((g, hh, m) => chamfered(w + 2 * g, hh, c + g * 0.83, m), y, h, tier, this.inlay, r, { outer: i === 0, bottom: i === 0, top: i === L.length - 1 }));
-    if (tier < 2) return;
-    const base = L[0][3];
-    for (let k = 0; k < 4; k++) { const a = (k * 90 + 45) * D2R, p = at(pier(tier, top - base, this.inlay, 0.055), Math.sin(a) * 0.44, base, Math.cos(a) * 0.44, r); p.rotation.y = a; }
-    const [tw, , ty, th] = L[L.length - 1];
-    for (let k = 0; k < 4; k++) { const a = k * 90 * D2R, d = tw / 2 + 0.002, p = at(facePanel(tier, this.inlay, 0.14, 0.02), Math.sin(a) * d, ty + th - 0.013, Math.cos(a) * d, r); p.rotation.y = a; }
+  private dress(tier: number, L: number[][], _top: number): void {
+    const oct = (w: number, c: number) => (i: number) => {
+      const h = w / 2 - i, cc = Math.max(0.01, c - 0.83 * i);
+      return [[h - cc, h], [h, h - cc], [h, -(h - cc)], [h - cc, -h], [-(h - cc), -h], [-h, -(h - cc)], [-h, h - cc], [-(h - cc), h]].map(([x, z]) => new THREE.Vector2(x, z));
+    };
+    this.powerBase = new Foundation(this.root, {
+      tier, color: this.inlay.emissive.clone(),
+      layers: L.map(([w, c, y, h]) => ({ outline: oct(w, c), y, h })),
+      feeds: [45, 135, 225, 315].map((d) => ({ a: d * D2R, foot: new THREE.Vector3(Math.sin(d * D2R) * 0.29, 0, Math.cos(d * D2R) * 0.29) })),
+      finFaces: (len) => len < 0.2,
+    });
   }
   /**
    * The base reforms with each branch tier (user, round 47: it used to gain a layer at Sandbox II and then never change,
@@ -1045,7 +1049,7 @@ export class PanopticonBlockout extends Inspector {
       let L = 0; for (let k = 1; k < path.length; k++) L += path[k].distanceTo(path[k - 1]);
       this.arms.push({ th, path, len: L });
     }
-    // the base reforms here too (user, round 47): armored shoes clamp down the foot's three corners that carry no pier
+    // the base reforms here too (user, round 47): armored shoes clamp down three of the foot's corners
     for (let k = 0; k < 3; k++) {
       const a = (k * 120 + 60) * D2R, sh = at(new THREE.Group(), Math.sin(a) * 0.474, 0, Math.cos(a) * 0.474, r); sh.rotation.y = a;
       joint(at(box(0.075, 0.046, 0.056, GEN.armor, 0.006), 0, 0, 0, sh));

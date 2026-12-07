@@ -279,56 +279,138 @@ export function wall(r: number, h: number, mat: THREE.Material, inward = false, 
 }
 
 /*
- * The monument plinth (user, round 52: the base itself should look royal and grand in how it's built, like a statue or
- * trophy pedestal; the rank crests read as "moths or alien owls" sitting on it; no human-scale cues such as stairs).
- * Shared by every tower in its own footprint shape: the tower passes a function that builds one of its base layers
- * grown outward by a distance, and these add the moldings, corner piers and face panels round its existing layers.
+ * The power foundation (user, round 53: the base must reform every tier and become more technologically advanced and
+ * grander, not gain layers; round 52's moldings and piers read as "an excessive amount of layers"). Shared by every
+ * tower in its own footprint shape. The base is the tower's power supply, and each tier changes what it does:
+ *   I   Mount: anchored to the board with bolts round its edge
+ *   II  Powered: a lit power bus runs round the bottom layer, and conduits carry it into the tower's foot
+ *   III Active: radiator fins stand out from the middle layer with heat glowing between them; pulses run round the
+ *       bus and up the conduits, quicker when the tower is working
+ *   IV  Apex: armored slots in the top layer look onto the glowing power core inside; the bus and conduits run hot
+ * The tower supplies its layers (bottom to top) as outline functions, the angles its conduits leave the bus at, and
+ * where each one enters the tower.
  */
-/** Pale trim for moldings and caps: low metalness, or it mirrors the dark scene and goes dark (the Jammer's steel). */
-export const PALE = new THREE.MeshStandardMaterial({ color: '#b9c4cf', metalness: 0.3, roughness: 0.36 });
-export const PALE_DARK = new THREE.MeshStandardMaterial({ color: '#6f7b88', metalness: 0.35, roughness: 0.4 });
-export type GrowLayer = (grow: number, h: number, mat: THREE.Material) => THREE.Mesh;
-/**
- * Moldings round one base layer: I a lip on the top layer only / II a lip on every layer and a foot molding under the
- * bottom one, so each face reads as a recessed band between them / III a lit line under every lip / IV a deeper,
- * wider cornice on the top layer. `outer`: the layer reaching the footprint's edge, which overhangs less.
- */
-export function molding(make: GrowLayer, y0: number, h: number, tier: number, lit: THREE.Material, parent: THREE.Object3D, o: { outer?: boolean; bottom?: boolean; top?: boolean } = {}): void {
-  const add = (g: number, hh: number, y: number, mat: THREE.Material) => { const m = joint(make(g, hh, mat)); m.position.y = y; parent.add(m); };
-  // the lip stops just under the layer's top, so the deck stays dark and the lip reads as a pale overhanging rim
-  const big = tier >= 4 && o.top, lh = big ? 0.011 : 0.0075;
-  if (tier >= 2 || o.top) add(o.outer ? 0.004 : big ? 0.016 : 0.01, lh, y0 + h - 0.002 - lh, PALE);
-  if (tier >= 2 && o.bottom) add(o.outer ? 0.003 : 0.007, 0.008, y0, PALE_DARK);
-  if (tier >= 3) add(o.outer ? 0.0025 : big ? 0.01 : 0.006, 0.0025, y0 + h - 0.0045 - lh, lit);
+/** A layer's outline: its corners in the ground plane (x, z), shrunk inward by `inset`. */
+export type Outline = (inset: number) => THREE.Vector2[];
+export interface FoundationSpec {
+  tier: number;
+  layers: { outline: Outline; y: number; h: number }[];
+  /** Angle of each conduit (x = sin, z = cos) and the point on the tower's foot it runs into. */
+  feeds: { a: number; foot: THREE.Vector3 }[];
+  color: THREE.Color;
+  /** Which middle-layer faces get radiator fins, by length (default: every face 0.12 or longer). */
+  finFaces?: (len: number) => boolean;
 }
-/**
- * A corner pier, built into the bottom layer's corner (II on): II a solid post to the deck with a cap / III it rises
- * above the deck with a base block, a pyramid capstone and a lit line up its outer face / IV a pylon, higher, a stepped
- * cap and a finial. Origin at its foot (the bottom layer's top); faces +z, outward.
- */
-export function pier(tier: number, rise: number, lit: THREE.Material, w = 0.05): THREE.Group {
-  const g = new THREE.Group();
-  const H = rise + [0, -0.004, 0.03, 0.075][tier - 1];
-  g.add(joint(at(box(w, H, w, GEN.armor, 0.004), 0, 0, 0)));
-  if (tier >= 3) g.add(joint(at(box(w + 0.012, 0.014, w + 0.012, PALE_DARK, 0.003), 0, 0, 0))); // base block
-  g.add(joint(at(box(w + 0.012, 0.009, w + 0.012, PALE, 0.003), 0, H, 0))); // cap
-  if (tier >= 3) g.add(joint(at(box(0.004, H - 0.03, 0.003, lit, 0.001), 0, 0.018, w / 2 + 0.001))); // lit line up the outer face
-  if (tier === 3) { const c = joint(new THREE.Mesh(new THREE.ConeGeometry((w + 0.006) * 0.72, 0.026, 4), PALE)); c.rotation.y = Math.PI / 4; c.position.y = H + 0.009 + 0.013; c.castShadow = true; g.add(c); }
-  if (tier >= 4) {
-    g.add(joint(at(box(w - 0.006, 0.012, w - 0.006, GEN.armor, 0.003), 0, H + 0.009, 0)));
-    g.add(joint(at(box(w + 0.004, 0.006, w + 0.004, PALE, 0.002), 0, H + 0.021, 0)));
-    const c = joint(new THREE.Mesh(new THREE.ConeGeometry(w * 0.5, 0.04, 4), PALE)); c.rotation.y = Math.PI / 4; c.position.y = H + 0.027 + 0.02; c.castShadow = true; g.add(c);
-    const gm = joint(new THREE.Mesh(new THREE.OctahedronGeometry(0.008, 0), lit)); gm.position.y = H + 0.027 + 0.044; g.add(gm); // the finial's light
-    for (const sx of [-1, 1]) g.add(joint(at(cyl(0.004, 0.004, GEN.trim, 8), sx * (w / 2 + 0.002), 0.014, w / 2 + 0.004)));
+/** How far a ray from the center at angle `a` runs before leaving the polygon. */
+function rayOut(pts: THREE.Vector2[], a: number): number {
+  const dx = Math.sin(a), dz = Math.cos(a);
+  let best = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length], ex = q.x - p.x, ez = q.y - p.y;
+    const den = dx * ez - dz * ex; if (Math.abs(den) < 1e-9) continue;
+    const t = (p.x * ez - p.y * ex) / den, u = (p.x * dz - p.y * dx) / den;
+    if (t > 0 && u >= 0 && u <= 1) best = Math.max(best, t);
   }
-  return g;
+  return best;
 }
-/** A recessed panel for a base layer's face (II on): III gains a lit border top and bottom, IV a lit bar across it. Faces +z. */
-export function facePanel(tier: number, lit: THREE.Material, w: number, h: number): THREE.Group {
-  const g = new THREE.Group();
-  g.add(joint(at(box(w, h, 0.004, GEN.gunmetalDark, 0.001), 0, -h / 2, 0)));
-  g.add(joint(at(box(w + 0.006, h + 0.006, 0.002, PALE_DARK, 0.001), 0, -h / 2 - 0.003, -0.002)));
-  if (tier >= 3) for (const sy of [-1, 1]) g.add(joint(at(box(w - 0.004, 0.0022, 0.002, lit, 0.0005), 0, sy * (h / 2 - 0.003) - 0.0011, 0.0025)));
-  if (tier >= 4) g.add(joint(at(box(w * 0.5, 0.003, 0.002, lit, 0.0005), 0, -0.0015, 0.0025)));
-  return g;
+/** A closed tube along a polygon at height y. */
+function loopTube(pts: THREE.Vector2[], y: number, r: number, mat: THREE.Material): THREE.Mesh {
+  const path = new THREE.CurvePath<THREE.Vector3>();
+  for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; path.add(new THREE.LineCurve3(new THREE.Vector3(p.x, y, p.y), new THREE.Vector3(q.x, y, q.y))); }
+  return joint(new THREE.Mesh(new THREE.TubeGeometry(path as unknown as THREE.Curve<THREE.Vector3>, pts.length * 8, r, 6, true), mat));
+}
+type Path = { pts: THREE.Vector3[]; len: number; closed: boolean };
+function makePath(pts: THREE.Vector3[], closed: boolean): Path {
+  let len = 0; const n = closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < n; i++) len += pts[i].distanceTo(pts[(i + 1) % pts.length]);
+  return { pts, len, closed };
+}
+function pathAt(P: Path, u: number, out: THREE.Vector3): THREE.Vector3 {
+  let d = (P.closed ? ((u % 1) + 1) % 1 : Math.min(1, Math.max(0, u))) * P.len;
+  const n = P.closed ? P.pts.length : P.pts.length - 1;
+  for (let i = 0; i < n; i++) {
+    const a = P.pts[i], b = P.pts[(i + 1) % P.pts.length], l = a.distanceTo(b);
+    if (d <= l || i === n - 1) return out.copy(a).lerp(b, l > 0 ? Math.min(1, d / l) : 0);
+    d -= l;
+  }
+  return out.copy(P.pts[0]);
+}
+export class Foundation {
+  private pulses: { m: THREE.Mesh; path: Path; u: number; speed: number }[] = [];
+  private flow = 0;
+  constructor(parent: THREE.Object3D, o: FoundationSpec) {
+    const T = o.tier, L = o.layers, bot = L[0], top = L[L.length - 1];
+    const lit = glow(o.color, T >= 4 ? 2.2 : 1.5), core = glow(o.color, 3.2);
+    const botTop = bot.y + bot.h, topY = top.y + top.h;
+    // I: anchor bolts round the bottom layer's edge
+    const edge = bot.outline(0.016);
+    for (let i = 0; i < edge.length; i++) {
+      const p = edge[i], q = edge[(i + 1) % edge.length], len = p.distanceTo(q), n = Math.max(1, Math.round(len / 0.13));
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n, x = p.x + (q.x - p.x) * t, z = p.y + (q.y - p.y) * t;
+        parent.add(joint(at(cyl(0.011, 0.003, GEN.gunmetalDark, 10), x, botTop, z)));
+        parent.add(joint(at(cyl(0.007, 0.007, GEN.trim, 6), x, botTop + 0.003, z)));
+      }
+    }
+    if (T < 2) return;
+    // II: the power bus round the bottom layer, in a channel, and conduits from it into the tower's foot
+    const busPts = bot.outline(0.04), busY = botTop + 0.004;
+    parent.add(loopTube(busPts, busY, 0.0075, GEN.gunmetalDark));
+    parent.add(loopTube(busPts, busY + 0.004, 0.0038, lit));
+    const busPath = makePath(busPts.map((p) => new THREE.Vector3(p.x, busY + 0.008, p.y)), true);
+    const conduits: Path[] = [];
+    for (const f of o.feeds) {
+      const rb = rayOut(busPts, f.a), b = new THREE.Vector3(Math.sin(f.a) * rb, busY, Math.cos(f.a) * rb);
+      const hy = topY + 0.01, up = new THREE.Vector3(b.x, hy, b.z), foot = new THREE.Vector3(f.foot.x, hy, f.foot.z);
+      parent.add(joint(at(box(0.026, 0.018, 0.026, GEN.armor, 0.003), b.x, busY - 0.004, b.z))); // junction on the bus
+      parent.add(joint(strut(b, up, 0.0075, GEN.gunmetal)));
+      parent.add(joint(strut(up, foot, 0.0075, GEN.gunmetal)));
+      const out = new THREE.Vector3(Math.sin(f.a), 0, Math.cos(f.a)).multiplyScalar(0.0068);
+      parent.add(joint(strut(b.clone().add(out).setY(busY + 0.012), up.clone().add(out), 0.0026, lit))); // lit line on the riser
+      parent.add(joint(strut(up.clone().setY(hy + 0.0068), foot.clone().setY(hy + 0.0068), 0.0026, lit))); // and along the top
+      const el = joint(at(box(0.02, 0.02, 0.02, GEN.armor, 0.003), up.x, hy - 0.01, up.z)); el.rotation.y = f.a; parent.add(el); // elbow
+      const ft = joint(at(box(0.024, 0.022, 0.016, GEN.armor, 0.003), foot.x, hy - 0.011, foot.z)); ft.rotation.y = f.a; parent.add(ft); // where it enters
+      conduits.push(makePath([b.clone().setY(busY + 0.012).add(out), up.clone().add(out), up.clone().setY(hy + 0.0068), foot.clone().setY(hy + 0.0068)], false));
+    }
+    if (T < 3) return;
+    // III: radiator fins on the middle layer's long faces, heat glowing between them
+    const mid = L[Math.min(1, L.length - 1)], mo = mid.outline(0);
+    for (let i = 0; i < mo.length; i++) {
+      const p = mo[i], q = mo[(i + 1) % mo.length], len = p.distanceTo(q);
+      if (!(o.finFaces ?? ((l: number) => l >= 0.12))(len)) continue;
+      const g = new THREE.Group(), fa = Math.atan2(q.x - p.x, q.y - p.y) - Math.PI / 2; // outward normal
+      g.position.set((p.x + q.x) / 2, mid.y, (p.y + q.y) / 2); g.rotation.y = fa; parent.add(g);
+      const w = len * 0.62, n = Math.max(4, Math.round(w / 0.022));
+      g.add(joint(at(box(w, mid.h * 0.64, 0.004, glow(o.color, T >= 4 ? 1.9 : 1.3), 0.001), 0, mid.h * 0.18, 0.001)));
+      for (let k = 0; k <= n; k++) g.add(joint(at(box(0.005, mid.h * 0.8, 0.016, GEN.trim, 0.001), -w / 2 + (w * k) / n, mid.h * 0.1, 0.007)));
+    }
+    // pulses round the bus and up every conduit
+    const pm = new THREE.MeshBasicMaterial({ color: o.color.clone().multiplyScalar(2.2), toneMapped: true });
+    const add = (path: Path, u: number, speed: number) => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.0062, 8, 6), pm); parent.add(m); this.pulses.push({ m, path, u, speed }); };
+    const nb = T >= 4 ? 6 : 4;
+    for (let k = 0; k < nb; k++) add(busPath, k / nb, 0.09);
+    for (const c of conduits) { add(c, 0, 0.55); if (T >= 4) add(c, 0.5, 0.55); }
+    if (T < 4) return;
+    // IV: armored slots in the top layer's faces, onto the power core glowing inside
+    const to = top.outline(0);
+    for (let i = 0; i < to.length; i++) {
+      const p = to[i], q = to[(i + 1) % to.length], len = p.distanceTo(q);
+      if (len < 0.12) continue;
+      const g = new THREE.Group(), fa = Math.atan2(q.x - p.x, q.y - p.y) - Math.PI / 2;
+      g.position.set((p.x + q.x) / 2, top.y, (p.y + q.y) / 2); g.rotation.y = fa; parent.add(g);
+      const w = Math.min(0.15, len * 0.45), h = top.h * 0.62;
+      g.add(joint(at(box(w + 0.014, h + 0.012, 0.006, GEN.armor, 0.002), 0, top.h * 0.19 - 0.006, 0.001)));
+      g.add(joint(at(box(w, h, 0.004, core, 0.001), 0, top.h * 0.19, 0.004)));
+      for (let k = 1; k < 5; k++) g.add(joint(at(box(0.005, h, 0.006, GEN.gunmetalDark, 0.001), -w / 2 + (w * k) / 5, top.h * 0.19, 0.006)));
+    }
+  }
+  /** `busy`: 0-1, how hard the tower is working; the pulses run quicker. */
+  update(dt: number, busy: number): void {
+    this.flow += ((0.35 + 1.4 * busy) - this.flow) * Math.min(1, dt * 2);
+    for (const p of this.pulses) {
+      p.u += dt * p.speed * this.flow * (p.path.closed ? 1 : 1 / Math.max(0.2, p.path.len) * 0.25);
+      if (!p.path.closed && p.u > 1) p.u -= 1;
+      pathAt(p.path, p.u, p.m.position);
+    }
+  }
 }

@@ -32,7 +32,7 @@
  * the stream in as a steady glow that builds, never a per-read flash.
  */
 import * as THREE from 'three';
-import { GEN, ROLE, at, box, cyl, facePanel, hexFlat, hexX, joint, molding, pier, ring, strut } from './kit';
+import { Foundation, GEN, ROLE, at, box, cyl, hexFlat, hexX, joint, ring, strut } from './kit';
 import { Spring, Tower3D, wrap } from './core';
 import { HoloEye } from './eye';
 
@@ -122,20 +122,16 @@ export class Inspector extends Tower3D {
     joint(at(hexX(HEX2_R + 0.003, 0.007, GEN.trim), 0, y + HEX2_H - 0.01, 0, r));
     this.rim(6, HEX2_R, y + HEX2_H, GEN.trim);
     y += HEX2_H;
-    { // the monument plinth (shared; see molding / pier / facePanel in kit). Panopticon's is tier IV.
-      const R = apex ? 4 : T, plit = this.addGlow(col, 1.4, 1.4), C = 1 / Math.cos(Math.PI / 6);
-      const L: number[][] = []; // [circumradius, y, h]
+    { // the shared power foundation (round 53; see Foundation in kit); Panopticon's is tier IV. Its conduits run into the
+      // housing's foot on the four faces the cabinets don't cover.
+      const L: { outline: (i: number) => THREE.Vector2[]; y: number; h: number }[] = [];
+      const hexO = (cr: number) => (i: number) => { const rr = cr - i / Math.cos(Math.PI / 6); return [0, 1, 2, 3, 4, 5].map((k) => new THREE.Vector2(Math.sin(k * Math.PI / 3) * rr, Math.cos(k * Math.PI / 3) * rr)); };
       let yy = 0;
-      if (T === 3) { L.push([0.5, 0, FOOT_H]); yy = FOOT_H; }
-      if (T >= 2) { L.push([0.44, yy, OCT_H]); yy += OCT_H; }
-      L.push([HEX1_R, yy, HEX1_H], [HEX2_R, yy + HEX1_H, HEX2_H]);
-      L.forEach(([cr, ly, lh], i) => molding((g, hh, m) => hexX(cr + g * C, hh, m), ly, lh, R, plit, r, { outer: i === 0, bottom: i === 0, top: i === L.length - 1 }));
-      if (R >= 2) { // piers in every other corner of the bottom layer
-        const pr = T === 3 ? 0.47 : 0.395, pb = L[0][2];
-        for (let k = 0; k < 3; k++) { const a = k * 120 * D, p = at(pier(R, y - pb, plit, T === 3 ? 0.04 : 0.045), Math.sin(a) * pr, pb, Math.cos(a) * pr, r); p.rotation.y = a; }
-        const h1 = L[L.length - 2]; // panels on the six faces of the hex under the housing
-        for (let k = 0; k < 6; k++) { const a = (k * 60 + 30) * D, d = hexFlat(h1[0]) + 0.002, p = at(facePanel(R, plit, 0.12, 0.02), Math.sin(a) * d, h1[1] + h1[2] - 0.013, Math.cos(a) * d, r); p.rotation.y = a; }
-      }
+      if (T === 3) { L.push({ outline: hexO(0.5), y: 0, h: FOOT_H }); yy = FOOT_H; }
+      if (T >= 2) { L.push({ outline: hexO(0.44), y: yy, h: OCT_H }); yy += OCT_H; }
+      L.push({ outline: hexO(HEX1_R), y: yy, h: HEX1_H }, { outline: hexO(HEX2_R), y: yy + HEX1_H, h: HEX2_H });
+      const fr = hexFlat(HOUSE_R) + 0.012;
+      this.powerBase = new Foundation(r, { tier: apex ? 4 : T, color: col, layers: L, feeds: [30, 150, 210, 330].map((d) => ({ a: d * D, foot: new THREE.Vector3(Math.sin(d * D) * fr, 0, Math.cos(d * D) * fr) })) });
     }
 
     /* ------------------------------------------------- processor housing */

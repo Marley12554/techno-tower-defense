@@ -1,6 +1,6 @@
 /** Shared tower base: state blending, glow, light pool, aiming helpers. */
 import * as THREE from 'three';
-import { contactShadow, glow, lightPool } from './kit';
+import { Foundation, contactShadow, glow, lightPool } from './kit';
 
 export type Stage = 'mk1' | 'mk2' | 'mk3' | 'mk4' | 'cluster1' | 'cluster2' | 'remote1' | 'remote2';
 
@@ -31,6 +31,8 @@ export abstract class Tower3D {
   protected cooldown = 0;
   protected phase = Math.random() * 10;
   protected flash = 0;
+  /** The shared power foundation (round 53), if the tower has one; its pulses quicken with the tower's alert. */
+  protected powerBase: Foundation | null = null;
 
   protected addGlow(color: THREE.Color, idle: number, active: number): THREE.MeshStandardMaterial {
     const mat = glow(color, idle);
@@ -51,6 +53,7 @@ export abstract class Tower3D {
     for (const g of this.glows) g.mat.emissiveIntensity = g.idle + (g.active - g.idle) * this.alert + this.flash * g.active * 0.6;
     (this.pool.material as THREE.MeshBasicMaterial).opacity = 0.05 + this.alert * 0.16 + this.flash * 0.08;
     this.animate(dt, t, targets);
+    this.powerBase?.update(dt, this.alert);
     this.cooldown -= dt;
   }
 
