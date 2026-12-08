@@ -1,39 +1,31 @@
 /**
- * Jammer (round 47; it replaces the Throttler and its hourglass): equipment built to jam. It makes everything near it
- * lag, the player's own traffic included. Aqua.
+ * Jammer: equipment built to jam. It makes everything near it lag, the player's own traffic included. Aqua.
  *
  * Personality (user): none, on purpose. A passive sentry running its program: always on, never turning toward
- * anything. Its activity shows as broadcast swells rolling out over the ground (round 50) that break into a jagged
- * waveform where they cross the traffic it's jamming, as waveforms between its whips from III, and on the jammed
+ * anything. Its activity shows as broadcast swells rolling out over the ground that break into a jagged waveform
+ * where they cross the traffic it's jamming, as waveforms between its head's whips from III, and on the jammed
  * traffic itself (torn slices, split color channels, a snap back).
  *
- * Body: a lattice radio mast (three legs, cross bracing, open) with a cabinet at its foot. The structure is true; the
- * mess lives in the gear and cabling.
- *
- * Growth (round 47, user: tiers had read as "25% of a static final form", tier I as the apex sawed off). Each tier is
- * its own complete tower: its own mast profile tapering to its own antenna head, linked to the others by systems that
- * are upgraded (a part may be rebuilt as the next generation of the same part; never swapped for an unrelated product,
- * never kept unchanged just because tier I had it).
- *   base      I two-layer plinth, bolted foot plates / II a third layer, inlays, gussets / III pier footings under the
- *             legs with lit bands, a wider top deck. Over it the shared power foundation (round 53): I anchor bolts,
- *             II a power bus and conduits into the leg feet, the power climbing the legs, III radiator fins and
- *             pulses, IV slots onto the glowing core
- *   mast      I two bays, steep taper, zigzag lacing / II three bays, X braces, splice plates / III four bays / IV five
- *             bays, armored leg sleeves (no walkway, railing or ladder since round 52: human-scale cues)
- *   head      the focus. A cap plate, a pipe mast and three sidearms carrying the whips. I short arms, stub whips (one
- *             bent), the lamp on the pipe / II knee-braced arms, straight whips with loading coils, a short omni with
- *             the lamp on its tip / III a lit frame ring joining the arm ends, sleeved whips with lit tips, a taller
- *             omni with lit rings / IV armored arms and mounts, a rotator turning a Yagi, the omni above it, a beacon
- *   waves     swells on the ground at every tier, a little stronger and quicker each tier (I sags) / waveforms between
- *             the whips from III (antennas activated), IV taller, denser, two layered voices. II's loading coils light
- *             up instead.
- *   panels, cabinet, brick, amps, cables: as round 45-46, refitted to each tier's mast.
- * Grind (IV) shows as load: the amps' heat glow builds, the fans spin faster, the ping readout climbs, the waves run louder and quicker.
+ * Body (round 55, user: the round 45-54 lattice mast read as a 200 ft radio tower at any size, so tiers I and II were
+ * unreadable stubs of it): device-scale jamming gear, identifiable at every tier, growing the way the Sandbox goes
+ * from artillery to MLRS. A pale triangular rugged case (the tower's shape) with antennas crowding its top:
+ *   I   Portable jammer: a small stamped case, bare screws, a fan of rubber-duck antennas (one knocked crooked), a
+ *       loose power brick with a taped lead, the readout taped on
+ *   II  Field unit: a bigger case on shock mounts with rubber corner bumpers, a ring of coiled whips (lit windings),
+ *       two paddle panels at the back corners, a finned amplifier, the readout in a bezel
+ *   III Mobile EW station: a stubby two-stage mast off the case carrying a triangular head with three sector panels
+ *       (the paddles' next generation) and three long sleeved whips, the waveforms between them; lit seams, a second
+ *       amp and a fan unit
+ *   IV  Phased-array system: the head becomes a three-faced array (a grid of radiating elements behind dark glass on
+ *       each face, a beam sweeping across), whips at its top corners, an armored case with cooling stacks
+ * Base: the shared power foundation (kit), its conduits running in under the case's faces.
+ * Grind (IV) shows as load: the amps' heat glow builds, the fans spin faster, the readout climbs, the waves and the
+ * array's sweep run quicker.
  *
  * Photosensitivity: the waves change height, never brightness; bars rise and fall smoothly (beats around 1 Hz).
  */
 import * as THREE from 'three';
-import { Foundation, GEN, at, box, cyl, joint, ring, strut } from './kit';
+import { Foundation, GEN, at, box, cyl, joint } from './kit';
 import { Tower3D } from './core';
 
 const D = Math.PI / 180;
@@ -66,8 +58,8 @@ function triLoop(inr: number, tr: number, mat: THREE.Material, cut = 0.1): THREE
 }
 /** Coax jacket: near black, so the leads read against the pale mast. */
 const SHEATH = new THREE.MeshStandardMaterial({ color: '#16191e', metalness: 0.1, roughness: 0.6 });
-/** Galvanized steel for the lattice: a pale, matte value so the open frame keeps a clear shape (round 46). */
-const GALV = new THREE.MeshStandardMaterial({ color: '#b3bdc7', metalness: 0.3, roughness: 0.5 });
+/** The case: a pale, matte shell so it reads on the dark deck (low metalness, or it mirrors the scene and goes dark). */
+const CASE = new THREE.MeshStandardMaterial({ color: '#a9b4bf', metalness: 0.3, roughness: 0.48 });
 /** Radome: pale fiberglass over the panels, whips and the omni. */
 const GLASSFIBER = new THREE.MeshStandardMaterial({ color: '#9aa6b2', metalness: 0.05, roughness: 0.5 });
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -208,7 +200,7 @@ export class Jammer extends Tower3D {
   readonly jams = true;
   private fans: THREE.Object3D[] = [];
   private heat: THREE.MeshStandardMaterial;
-  private yagi: THREE.Object3D | null = null;
+  private scans: { m: THREE.Mesh; w: number }[] = [];
   private grind = 0;
   private ping = 14;
   private pingShown = -1;
@@ -221,12 +213,7 @@ export class Jammer extends Tower3D {
   private sput = 1;
   private level = 0;
 
-  /**
-   * `chunky` (default since round 53, user chose B): stylized to the Inspector's and Sandbox's level, fewer and thicker
-   * members, thicker cables, whips and pipe, so fine realistic detail doesn't make it read as a full-size radio tower
-   * beside them. `false` is the round 52 realistic lattice, kept for comparison.
-   */
-  constructor(readonly tier: 1 | 2 | 3 | 4, chunky = true) {
+  constructor(readonly tier: 1 | 2 | 3 | 4) {
     super();
     const T = tier, r = this.root;
     this.amplifies = T >= 3;
@@ -254,314 +241,225 @@ export class Jammer extends Tower3D {
       yDeck = 0.115; lowDeck = 0.075;
     }
 
-    /* ------------------------------------------------------------- the mast */
-    // Each tier has its own profile: the legs taper from a wide foot to a narrow top where the head sits, so every
-    // tier ends in a finished mast head (round 46's one straight taper, cut off at each tier's height, left tier I
-    // with a wide, flat, unfinished top).
-    const P = [
-      { H: 0.24, nB: 2, R0: 0.15, Rt: 0.05 },
-      { H: 0.36, nB: 3, R0: 0.16, Rt: 0.046 },
-      { H: 0.48, nB: 4, R0: 0.17, Rt: 0.044 },
-      { H: 0.54, nB: 5, R0: 0.18, Rt: 0.044 },
-    ][T - 1];
-    if (chunky) P.nB = [2, 2, 3, 3][T - 1]; // fewer, deeper bays (I keeps two, one read as an easel)
-    const pier = T >= 3 ? 0.022 : 0;
-    const y0 = yDeck + pier, top = y0 + P.H, bay = P.H / P.nB;
-    const R = (y: number) => P.R0 - ((P.R0 - P.Rt) * (y - y0)) / P.H;
-    const LEGS = [0, 120 * D, 240 * D];
-    // the shared power foundation (round 53; see Foundation in kit): its conduits run into the three leg feet, and from
-    // II the power climbs the legs themselves (lit lines up their outer faces), so the frame carries it to the head
-    {
-      const L = T === 1 ? [[0.24, 0, 0.045], [0.175, 0.045, 0.04]] : [[0.275, 0, 0.03], [0.23, 0.03, 0.045], [T >= 3 ? 0.19 : 0.175, 0.075, 0.04]];
-      this.powerBase = new Foundation(r, {
-        tier: T, color: COL,
-        layers: L.map(([inr, y, h]) => ({ outline: (i: number) => triPts(inr - i), y, h })),
-        feeds: LEGS.map((a) => ({ a, foot: V(Math.sin(a) * (P.R0 + 0.035), 0, Math.cos(a) * (P.R0 + 0.035)) })),
-      });
+    /* ------------------------------------------------------------- the unit */
+    // Round 55 (user: the lattice mast read as a 200 ft radio tower at any size; tier I "a stool", tier II unreadable):
+    // device-scale jamming gear, identifiable at every tier, the way the Sandbox goes artillery to MLRS: I a portable
+    // jammer / II a field unit / III a mobile EW station / IV a phased-array system. The case is triangular (the
+    // tower's shape) and pale (it reads on the dark deck); antennas crowd its top.
+    const C = [{ inr: 0.106, h: 0.105 }, { inr: 0.126, h: 0.128 }, { inr: 0.13, h: 0.128 }, { inr: 0.134, h: 0.132 }][T - 1];
+    const CUT = 0.18;
+    const caseY = yDeck + (T >= 2 ? 0.012 : 0); // II on: shock mounts lift it off the deck
+    const caseTop = caseY + C.h, lidTop = caseTop + 0.012;
+    const cornerR = (inr: number, cut = CUT) => 2 * inr - 2 * inr * Math.sqrt(3) * cut * Math.cos(Math.PI / 6) - 0.004; // a cut corner's middle
+    const FACES = [60 * D, 180 * D, 300 * D], CORNERS = [0, 120 * D, 240 * D];
+    /** A group on a face of a triangle of inradius `inr` at height y, facing out (+z). */
+    const onFace = (fa: number, inr: number, y: number, parent: THREE.Object3D = r) => { const g = at(new THREE.Group(), Math.sin(fa) * inr, y, Math.cos(fa) * inr, parent); g.rotation.y = fa; return g; };
+    const shell = T === 4 ? GEN.armor : CASE;
+    at(tri(C.inr, C.h, shell, 0, CUT), 0, caseY, 0, r);
+    at(tri(C.inr - 0.006, 0.012, GEN.gunmetalDark, 0, CUT), 0, caseTop, 0, r); // the lid
+    if (T === 1) for (const ca of CORNERS) for (const yy of [caseY + 0.015, caseTop - 0.015]) { // bare screws at the corners
+      const g = onFace(ca, cornerR(C.inr) + 0.003, yy); joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.004, 8).rotateX(Math.PI / 2), GEN.trim), 0, 0, 0, g));
     }
-    const leg = (a: number, y: number, out = 0) => V(Math.sin(a) * (R(y) + out), y, Math.cos(a) * (R(y) + out));
-    /** Center of the face between legs a - 60 and a + 60 (faces at 60, 180, 300 degrees), pushed out by `out`. */
-    const face = (fa: number, y: number, out = 0) => V(Math.sin(fa) * (R(y) * 0.5 + out), y, Math.cos(fa) * (R(y) * 0.5 + out));
-    const FACES = [60 * D, 180 * D, 300 * D];
-    const BAY = 60 * D; // the cabinet's door faces out through this face's open bottom bay
-    const legR = [0.0145, 0.016, 0.0175, 0.019][T - 1] * (chunky ? 1.45 : 1);
-    const braceR = (T === 1 ? 0.0055 : T === 4 ? 0.007 : 0.0065) * (chunky ? 1.55 : 1);
-    const addStrut = (a: THREE.Vector3, b: THREE.Vector3, rad: number, mat: THREE.Material) => { const m = strut(a, b, rad, mat); joint(m); r.add(m); return m; };
-    for (const a of LEGS) {
-      addStrut(leg(a, y0), leg(a, top), legR, GALV);
-      if (T >= 2) addStrut(leg(a, y0 + 0.012, legR * 0.82), leg(a, top - 0.012, legR * 0.82), 0.0028, lit); // the power climbing the leg
-      const f = leg(a, y0);
-      if (pier) { // III on: a pier footing under each leg, with a lit band on its outer face
-        const pg = at(new THREE.Group(), f.x, yDeck, f.z, r); pg.rotation.y = a;
-        joint(at(box(0.062, pier, 0.062, GEN.gunmetal, 0.004), 0, 0, 0, pg));
-        joint(at(box(0.04, 0.004, 0.003, lit, 0.001), 0, pier * 0.45, 0.031, pg));
-      }
-      // foot plate and anchor bolts; II on, gussets either side of the leg
-      const fp = joint(at(box(0.05, 0.008, 0.05, GEN.gunmetalDark, 0.002), f.x, y0, f.z, r)); fp.rotation.y = a;
-      for (const [bx, bz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-        const o = V(bx * 0.017, 0, bz * 0.017).applyAxisAngle(V(0, 1, 0), a);
-        joint(at(cyl(0.004, 0.012, GEN.trim, 6), f.x + o.x, y0 + 0.004, f.z + o.z, r));
-      }
-      if (T >= 2) for (const sd of [-1, 1]) {
-        const g = joint(at(box(0.004, 0.03, 0.022, GEN.gunmetal, 0.001), f.x, y0 + 0.006, f.z, r));
-        g.rotation.y = a; g.position.add(V(Math.cos(a) * sd * 0.0095, 0, -Math.sin(a) * sd * 0.0095));
-      }
-      if (T === 4) { // armored sleeves round the leg feet, each with a lit band
-        addStrut(leg(a, y0 + 0.004), leg(a, y0 + 0.085), 0.021, GEN.armor);
-        addStrut(leg(a, y0 + 0.06), leg(a, y0 + 0.068), 0.0225, lit);
-      }
-    }
-    for (let s = 0; s < P.nB; s++) {
-      const yb = y0 + s * bay, yt = yb + bay;
-      for (const fa of FACES) {
-        const a1 = fa - 60 * D, a2 = fa + 60 * D;
-        if (s > 0 || fa !== BAY) {
-          if (T === 1) { // flat zigzag lacing, the cheapest bracing there is
-            addStrut(leg(a1, yb + 0.012), leg(a2, yb + bay / 2), braceR, GALV);
-            addStrut(leg(a2, yb + bay / 2), leg(a1, yt), braceR, GALV);
-          } else { // X braces, crossing at the face center
-            addStrut(leg(a1, yb + (s === 0 ? 0.015 : 0)), leg(a2, yt), braceR, GALV);
-            addStrut(leg(a2, yb + (s === 0 ? 0.015 : 0)), leg(a1, yt), braceR, GALV);
-          }
-        }
-        addStrut(leg(a1, yt), leg(a2, yt), braceR + 0.0005, GALV); // the horizontal at the bay's top
-        if (s < P.nB - 1) addStrut(leg(a1, yt).add(V(0, -0.009, 0)), leg(a2, yt).add(V(0, -0.011, 0)), 0.0048, lit); // a lit conduit under it
-        if (s === 0 && fa === BAY) addStrut(leg(a1, y0 + 0.135), leg(a2, y0 + 0.135), braceR + 0.001, GALV); // the bay header over the cabinet
-      }
-      if (T >= 2 && s < P.nB - 1) for (const a of LEGS) { // splice plates where the bays bolt together
-        const p = leg(a, yt); const sp = joint(at(box(0.024, 0.03, 0.024, GEN.gunmetal, 0.003), p.x, yt - 0.015, p.z, r)); sp.rotation.y = a;
-      }
-    }
-
-    /* ------------------------------------------------------------- the head */
-    // Every tier ends in a finished mast head: a cap plate, a pipe mast, three sidearms carrying the whips, and the
-    // main antenna on the pipe. It's the tower's focus and the part that matures most.
-    {
-      const g = new THREE.CylinderGeometry(R(top) + 0.022, R(top) + 0.022, 0.012, 3); g.translate(0, 0.006, 0);
-      joint(at(new THREE.Mesh(g, T === 4 ? GEN.armor : GEN.gunmetal), 0, top - 0.004, 0, r));
-      if (T >= 3) joint(at(triLoop((R(top) + 0.022) * 0.5, 0.0025, lit, 0), 0, top + 0.004, 0, r));
-    }
-    const pipeH = [0.05, 0.07, 0.08, 0.2][T - 1]; // IV: a telescoped pipe lifts the Yagi's sweep clear above the whips
-    const pipeR = (T === 1 ? 0.009 : 0.011) * (chunky ? 1.3 : 1);
-    at(cyl(pipeR, pipeH + 0.008, GEN.trim, 12), 0, top + 0.004, 0, r);
-    const pipeTop = top + 0.004 + pipeH;
-    if (T >= 2) joint(at(cyl(pipeR + 0.006, 0.016, GEN.gunmetal, 12), 0, top + 0.012, 0, r)); // clamp collar
-    if (T === 4) { joint(at(cyl(pipeR + 0.004, 0.1, GEN.trim, 12), 0, top + 0.028, 0, r)); joint(at(cyl(pipeR + 0.007, 0.012, GEN.gunmetal, 12), 0, top + 0.122, 0, r)); joint(at(cyl(pipeR + 0.0075, 0.004, lit, 12), 0, top + 0.126, 0, r)); } // the heavier lower stage and its lock collar
-    // sidearms out over each leg, the whips at their ends
-    const armY = top + 0.02, reach = [0.075, 0.095, 0.11, 0.125][T - 1];
-    const whipLen = [[0.1, 0.12, 0.11], [0.13, 0.15, 0.14], [0.15, 0.17, 0.16], [0.16, 0.18, 0.17]][T - 1];
-    const tips: { base: THREE.Vector3; dir: THREE.Vector3; len: number }[] = [];
-    const armEnd = (a: number) => V(Math.sin(a) * reach, armY, Math.cos(a) * reach);
-    LEGS.forEach((a, i) => {
-      const e = armEnd(a);
-      const ar = addStrut(V(Math.sin(a) * pipeR, armY, Math.cos(a) * pipeR), e, T === 4 ? 0.007 : 0.0055, T === 4 ? GEN.armor : GEN.gunmetal);
-      ar.castShadow = true;
-      if (T >= 2) addStrut(leg(a, top - 0.035), e.clone().add(V(-Math.sin(a) * 0.012, -0.004, -Math.cos(a) * 0.012)), 0.0035, GEN.gunmetal); // knee brace up from the leg
-      const g = at(new THREE.Group(), e.x, armY, e.z, r); g.rotation.y = a;
-      joint(at(box(0.024, 0.016, 0.024, GEN.gunmetal, 0.003), 0, -0.008, 0, g)); // the mount clamped on the arm end
-      let by = 0.008;
-      if (T === 4) { joint(at(cyl(0.014, 0.026, GEN.armor, 14), 0, by, 0, g)); joint(at(ring(0.0145, 0.003, lit, 14), 0, by + 0.019, 0, g)); by += 0.026; }
-      joint(at(cyl(0.01, 0.01, GEN.trim, 10), 0, by, 0, g)); // screw-on base
-      by += 0.01;
-      const shaft = at(new THREE.Group(), 0, by, 0, g);
-      shaft.rotation.x = T === 1 && i === 2 ? 0.4 : 0.08; // splayed a little; on I one got knocked
-      const len = whipLen[i], wr = (T === 1 ? 0.0045 : 0.0055) * (chunky ? 1.5 : 1);
-      at(cyl(wr, len, GEN.gunmetalDark, 8), 0, 0, 0, shaft);
-      if (T >= 2) { joint(at(cyl(wr + 0.0035, 0.026, GEN.gunmetal, 10), 0, 0, 0, shaft)); joint(at(cyl(wr + 0.006, 0.024, GEN.trim, 12), 0, len * 0.42, 0, shaft)); } // ferrule, loading coil
-      if (T >= 2) joint(at(cyl(wr + 0.0068, 0.007, inlay, 12), 0, len * 0.42 + 0.0085, 0, shaft)); // the coil's winding, lit (energized, II on)
-      if (T >= 3) joint(at(cyl(wr + 0.0025, len * 0.34, GLASSFIBER, 10), 0, 0.026, 0, shaft)); // fiberglass sleeve
-      joint(at(new THREE.Mesh(new THREE.SphereGeometry(wr + 0.003, 10, 8), T >= 3 ? lit : GEN.trim), 0, len, 0, shaft));
-      shaft.updateMatrixWorld(true);
-      const b0 = shaft.localToWorld(V(0, 0, 0)).sub(r.position), b1 = shaft.localToWorld(V(0, 1, 0)).sub(r.position);
-      tips.push({ base: b0, dir: b1.sub(b0).normalize(), len });
-    });
-    // III on: a frame ring joining the arm ends, with a lit edge
-    if (T >= 3) for (let i = 0; i < 3; i++) {
-      const e1 = armEnd(LEGS[i]), e2 = armEnd(LEGS[(i + 1) % 3]);
-      e1.add(V(0, -0.012, 0)); e2.add(V(0, -0.012, 0));
-      addStrut(e1, e2, T === 4 ? 0.0055 : 0.0045, T === 4 ? GEN.armor : GEN.gunmetal);
-      addStrut(e1.clone().add(V(0, -0.006, 0)), e2.clone().add(V(0, -0.006, 0)), 0.0022, lit);
-    }
-    // the main antenna on the pipe: I the lamp alone / II a short omni with the lamp on its tip / III a taller omni with
-    // lit rings / IV a rotator turning a Yagi, the omni rising above it, the beacon on top
-    const lamp = (y: number, parent: THREE.Object3D) => {
-      joint(at(cyl(0.014, 0.01, GEN.gunmetalDark, 12), 0, y, 0, parent));
-      joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.012, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), lit), 0, y + 0.01, 0, parent));
-    };
-    const omni = (y: number, h: number, rings: number, parent: THREE.Object3D) => {
-      joint(at(cyl(0.009, h, GLASSFIBER, 12), 0, y, 0, parent));
-      for (let k = 0; k < rings; k++) joint(at(cyl(0.0105, 0.006, lit, 12), 0, y + (h * (k + 1)) / (rings + 1), 0, parent));
-      lamp(y + h, parent);
-      return y + h + 0.022;
-    };
-    let headTop = pipeTop;
-    if (T === 1) { lamp(pipeTop, r); headTop = pipeTop + 0.022; }
-    else if (T === 2) headTop = omni(pipeTop, 0.085, 1, r);
-    else if (T === 3) headTop = omni(pipeTop, 0.12, 2, r);
-    else {
-      at(cyl(0.026, 0.036, GEN.armor, 16), 0, pipeTop, 0, r); // the rotator (round: it turns)
-      joint(at(ring(0.027, 0.003, lit, 16), 0, pipeTop + 0.026, 0, r));
-      const head = at(new THREE.Group(), 0, pipeTop + 0.036, 0, r);
-      joint(at(cyl(0.008, 0.05, GEN.trim, 10), 0, 0, 0, head)); // the pole
-      joint(at(box(0.02, 0.02, 0.32, GEN.gunmetal, 0.004), 0, 0.022, 0.02, head)); // the boom
-      for (let e = 0; e < 7; e++) { // the elements, longest at the back (reflector) to shortest at the front
-        const ez = -0.12 + e * 0.047, len = 0.19 - e * 0.015;
-        joint(at(box(len, 0.007, 0.007, GEN.trim, 0.002), 0, 0.029, ez, head));
-        for (const sx of [-1, 1]) joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 6), lit), sx * len / 2, 0.0325, ez, head));
-      }
-      headTop = omni(0.05, 0.09, 2, head) + pipeTop + 0.036;
-      this.yagi = head;
-    }
-    void headTop;
-
-    /* --------------------------------------------------------- the cabinet */
-    // At the mast's foot inside the legs, its face looking out through the open bottom bay. A sealed equipment housing,
-    // not a door (round 52, user: human-scale cues, a door, a walkway, a ladder, made it read as a tower someone climbs).
-    const cg = at(new THREE.Group(), 0, yDeck, 0, r); cg.rotation.y = BAY;
-    const cw = 0.1, ch = 0.105, cd = 0.072, cz = 0.002;
-    at(box(cw, ch, cd, T >= 3 ? GEN.gunmetalDark : GEN.gunmetal, 0.006), 0, 0, cz, cg);
-    const door = cz + cd / 2;
-    if (T === 1) for (const [sx, sy] of [[-1, 0.015], [1, 0.015], [-1, ch - 0.015], [1, ch - 0.015]]) // bare screws
-      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.006, 8).rotateX(Math.PI / 2), GEN.trim), sx * (cw / 2 - 0.012), sy, door + 0.002, cg));
     if (T >= 2) {
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) joint(at(box(0.014, ch - 0.01, 0.014, GEN.rubber, 0.004), sx * (cw / 2), 0.005, cz + sz * (cd / 2), cg)); // bumpers
-      const hood = joint(at(box(cw + 0.014, 0.006, cd + 0.03, GEN.armor, 0.002), 0, ch, cz + 0.012, cg)); hood.rotation.x = 0.06; // sun hood
+      for (const ca of CORNERS) { // shock mounts under the corners, rubber bumpers up them
+        const cr = cornerR(C.inr);
+        joint(at(cyl(0.014, 0.012, GEN.rubber, 12), Math.sin(ca) * cr * 0.8, yDeck, Math.cos(ca) * cr * 0.8, r));
+        const b = onFace(ca, cr, caseY - 0.002); joint(at(box(0.026, C.h + 0.006, 0.02, GEN.rubber, 0.006), 0, 0, -0.004, b));
+      }
+      joint(at(triLoop(C.inr + 0.002, 0.003, GEN.trim, CUT), 0, caseTop - 0.002, 0, r)); // the lid seal
     }
-    if (T >= 3) { // a machined face: a lit band under the readout and vent slots, louvres on the sides
-      joint(at(box(cw - 0.024, 0.003, 0.003, lit, 0.001), 0, ch * 0.42, door + 0.0005, cg));
-      for (let k = 0; k < 4; k++) joint(at(box(cw - 0.04, 0.004, 0.003, GEN.gunmetalDark, 0.001), 0, 0.014 + k * 0.01, door + 0.0005, cg));
-      for (const sx of [-1, 1]) for (let k = 0; k < 4; k++) joint(at(box(0.004, 0.006, cd * 0.6, GEN.trim, 0.001), sx * (cw / 2 + 0.001), 0.025 + k * 0.016, cz, cg));
+    if (T >= 3) joint(at(triLoop(C.inr + 0.0015, 0.0025, lit, CUT), 0, caseY + C.h * 0.36, 0, r)); // light in the machined seam
+    // vents on the back faces
+    for (const fa of [180 * D, 300 * D]) {
+      const g = onFace(fa, C.inr + 0.001, caseY);
+      for (let k = 0; k < (T >= 3 ? 5 : 4); k++) joint(at(box(C.inr * 0.9, 0.005, 0.003, GEN.gunmetalDark, 0.001), 0, C.h * 0.2 + k * 0.013, 0, g));
     }
-    if (T === 4) { // an armored face plate and fins on the sides
-      joint(at(box(cw - 0.03, ch * 0.32, 0.008, GEN.armor, 0.003), 0, 0.016, door + 0.003, cg));
-      for (const sx of [-1, 1]) for (let k = 0; k < 4; k++) joint(at(box(0.012, ch * 0.7, 0.003, GEN.fin, 0.001), sx * (cw / 2 + 0.006), 0.016, cz - 0.03 + k * 0.016, cg));
-    }
-    // the ping readout: the latency it's inflicting (I taped on, II a bezel, III a lit inset, IV an armored frame)
+    // the ping readout on the front-right face: the latency it's inflicting (I taped on, II a bezel, III lit, IV armored)
     {
       const cv = document.createElement('canvas'); cv.width = 128; cv.height = 48;
       this.pingCtx = cv.getContext('2d')!;
       this.pingTex = new THREE.CanvasTexture(cv);
-      const w = 0.062, h = 0.026, py = ch * 0.68;
-      if (T === 1) { joint(at(box(w + 0.006, h + 0.006, 0.004, GEN.gunmetalDark, 0.001), 0, py - (h + 0.006) / 2, door + 0.001, cg)); for (const sx of [-1, 1]) joint(at(box(0.012, 0.03, 0.002, SHEATH, 0.0005), sx * (w / 2 + 0.001), py - 0.015, door + 0.0035, cg)).rotation.z = sx * 0.3; } // taped on
-      else { joint(at(box(w + 0.014, h + 0.014, 0.006, T === 4 ? GEN.armor : GEN.gunmetalDark, 0.002), 0, py - (h + 0.014) / 2, door + 0.001, cg)); }
-      if (T >= 3) joint(at(box(w + 0.006, 0.002, 0.002, lit, 0.0005), 0, py - h / 2 - 0.005, door + 0.0045, cg));
-      const scr = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: this.pingTex, toneMapped: false }));
-      at(scr, 0, py, door + (T === 1 ? 0.0032 : 0.0042), cg);
+      const g = onFace(60 * D, C.inr, caseY), w = 0.062, h = 0.026, py = C.h * 0.62;
+      if (T === 1) { joint(at(box(w + 0.006, h + 0.006, 0.004, GEN.gunmetalDark, 0.001), 0, py - (h + 0.006) / 2, 0.001, g)); for (const sx of [-1, 1]) joint(at(box(0.012, 0.03, 0.002, SHEATH, 0.0005), sx * (w / 2 + 0.001), py - 0.015, 0.0035, g)).rotation.z = sx * 0.3; }
+      else joint(at(box(w + 0.014, h + 0.014, 0.006, T === 4 ? GEN.gunmetalDark : GEN.armor, 0.002), 0, py - (h + 0.014) / 2, 0.001, g));
+      if (T >= 3) joint(at(box(w + 0.006, 0.002, 0.002, lit, 0.0005), 0, py - h / 2 - 0.005, 0.0045, g));
+      at(new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: this.pingTex, toneMapped: false })), 0, py, T === 1 ? 0.0032 : 0.0042, g);
+      joint(at(box(0.014, 0.005, 0.003, lit, 0.001), w / 2 - 0.004, C.h * 0.25, 0.0015, g)); // status LED
       this.drawPing();
     }
-    joint(at(box(0.016, 0.005, 0.003, lit, 0.001), cw / 2 - 0.02, ch * 0.2, door + 0.0015, cg)); // status strip
-    cg.updateMatrixWorld(true);
-    const cabPt = (x: number, yy: number, z: number) => cg.localToWorld(V(x, yy, z)).sub(r.position);
+    const casePt = (fa: number, y: number, lat = 0) => V(Math.sin(fa) * (C.inr - 0.004) + Math.cos(fa) * lat, y, Math.cos(fa) * (C.inr - 0.004) - Math.sin(fa) * lat);
+
+    const lamp = (y: number, parent: THREE.Object3D) => { // the steady status lamp
+      joint(at(cyl(0.014, 0.01, GEN.gunmetalDark, 12), 0, y, 0, parent));
+      joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.012, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), lit), 0, y + 0.01, 0, parent));
+    };
+
+    /* -------------------------------------------------------------- antennas */
+    // A whip on a screw mount, leaning out from its spot; returns where it starts, which way it points and how long.
+    const tips: { base: THREE.Vector3; dir: THREE.Vector3; len: number }[] = [];
+    const whip = (p: THREE.Vector3, out: number, lean: number, len: number, kind: 'duck' | 'coil' | 'sleeve', parent: THREE.Object3D = r) => {
+      const g = at(new THREE.Group(), p.x, p.y, p.z, parent); g.rotation.y = out;
+      const s = at(new THREE.Group(), 0, 0, 0, g); s.rotation.x = lean;
+      joint(at(cyl(0.008, 0.008, GEN.trim, 10), 0, 0, 0, s)); // screw mount
+      if (kind === 'duck') { // a rubber-duck antenna: thick, black, tapered
+        joint(at(cyl(0.0085, len, GEN.rubber, 10, 0.0055), 0, 0.008, 0, s));
+        joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.0058, 8, 6), GEN.rubber), 0, 0.008 + len, 0, s));
+      } else {
+        joint(at(cyl(0.0055, len, GEN.gunmetal, 8), 0, 0.008, 0, s));
+        if (kind === 'coil') { joint(at(cyl(0.0105, 0.022, GEN.trim, 12), 0, 0.008 + len * 0.36, 0, s)); joint(at(cyl(0.011, 0.007, inlay, 12), 0, 0.008 + len * 0.36 + 0.0075, 0, s)); }
+        if (kind === 'sleeve') joint(at(cyl(0.0085, len * 0.4, GLASSFIBER, 10), 0, 0.016, 0, s));
+        joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), kind === 'sleeve' ? lit : GEN.trim), 0, 0.008 + len, 0, s));
+      }
+      g.updateMatrixWorld(true);
+      const b0 = s.localToWorld(V(0, 0.008, 0)).sub(r.position), b1 = s.localToWorld(V(0, 0.008 + len, 0)).sub(r.position);
+      return { base: b0, dir: b1.sub(b0).normalize(), len };
+    };
+    // round the lid's edge: I two rubber ducks per edge (one knocked crooked) / II three coiled whips per edge / III-IV
+    // two ducks per edge stay on the case under the mast
+    {
+      const per = T === 2 ? 3 : 2, kind = T === 2 ? 'coil' : 'duck', len = [0.1, 0.13, 0.085, 0.085][T - 1];
+      const edge = triPts(C.inr - 0.016, CUT);
+      let n = 0;
+      for (let k = 0; k < 3; k++) {
+        const a = edge[k * 2 + 1], b = edge[(k * 2 + 2) % 6], fa = FACES[k];
+        for (let j = 0; j < per; j++) {
+          const t = (j + 1) / (per + 1), p = V(a.x + (b.x - a.x) * t, lidTop, a.y + (b.y - a.y) * t);
+          const crooked = T === 1 && n === 3;
+          whip(p, fa + (crooked ? 0.5 : 0), crooked ? 0.55 : 0.2, len, kind as 'duck' | 'coil');
+          n++;
+        }
+      }
+    }
+    joint(at(cyl(0.012, 0.01, GEN.gunmetal, 12), 0, lidTop, 0, r)); // the status lamp's socket
+    if (T <= 2) lamp(lidTop + 0.01, r);
+
+    /* -------------------------------------------- II: paddle panels at the back corners */
+    if (T === 2) for (const ca of [120 * D, 240 * D]) {
+      const cr = cornerR(C.inr) - 0.012, g = at(new THREE.Group(), Math.sin(ca) * cr, lidTop, Math.cos(ca) * cr, r); g.rotation.y = ca;
+      joint(at(cyl(0.006, 0.05, GEN.gunmetal, 8), 0, 0, 0, g)); // post
+      joint(at(box(0.016, 0.014, 0.014, GEN.trim, 0.002), 0, 0.044, 0, g)); // hinge
+      const pn = at(new THREE.Group(), 0, 0.05, 0.004, g); pn.rotation.x = 0.22;
+      joint(at(box(0.055, 0.085, 0.012, GLASSFIBER, 0.005), 0, 0, 0.006, pn));
+      for (const sx of [-1, 0, 1]) joint(at(box(0.004, 0.062, 0.003, inlay, 0.001), sx * 0.016, 0.01, 0.0125, pn));
+    }
+
+    /* ---------------------------------------------------- III-IV: the mast and head */
+    let headTop = lidTop;
+    if (T >= 3) {
+      const mH = T === 3 ? 0.1 : 0.12, rL = T === 3 ? 0.034 : 0.04, rU = T === 3 ? 0.025 : 0.03;
+      at(cyl(rL + 0.012, 0.014, GEN.armor, 3), 0, lidTop, 0, r); // the mast's foot plate
+      at(cyl(rL, mH * 0.5, GEN.gunmetal, 16), 0, lidTop + 0.014, 0, r);
+      joint(at(cyl(rL + 0.005, 0.012, GEN.trim, 16), 0, lidTop + 0.014 + mH * 0.5 - 0.006, 0, r)); // clamp collar
+      joint(at(cyl(rL + 0.0055, 0.004, lit, 16), 0, lidTop + 0.014 + mH * 0.5 - 0.002, 0, r));
+      at(cyl(rU, mH * 0.5, GEN.gunmetal, 16), 0, lidTop + 0.014 + mH * 0.5, 0, r);
+      const headY = lidTop + 0.014 + mH;
+      at(cyl(rU + 0.014, 0.02, GEN.armor, 16), 0, headY, 0, r); // rotator collar
+      const hy = headY + 0.02;
+      if (T === 3) {
+        // the EW head: a triangular deck carrying three sector panels (one per face) and three long whips at its corners
+        const hi = 0.088;
+        at(tri(hi, 0.018, GEN.armor, 0, CUT), 0, hy, 0, r);
+        joint(at(triLoop(hi + 0.001, 0.0025, lit, CUT), 0, hy + 0.009, 0, r));
+        for (const fa of FACES) {
+          const g = onFace(fa, hi - 0.012, hy + 0.018); g.rotation.x = 0;
+          const pn = at(new THREE.Group(), 0, 0, 0, g); pn.rotation.x = 0.14;
+          joint(at(box(0.07, 0.1, 0.014, GLASSFIBER, 0.005), 0, 0, 0.004, pn));
+          for (const sx of [-1, 0, 1]) joint(at(box(0.0045, 0.074, 0.003, inlay, 0.001), sx * 0.02, 0.013, 0.0115, pn));
+        }
+        const ct = hy + 0.018;
+        for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(hi) - 0.006), ct, Math.cos(ca) * (cornerR(hi) - 0.006)), ca, 0.1, 0.17, 'sleeve'));
+        joint(at(cyl(0.01, 0.07, GLASSFIBER, 10, 0.008), 0, ct, 0, r)); // the omni in the middle
+        for (const yy of [0.025, 0.05]) joint(at(cyl(0.0105, 0.005, lit, 12), 0, ct + yy, 0, r));
+        lamp(ct + 0.07, r); headTop = ct + 0.09;
+      } else {
+        // the phased array: a three-faced head, each face a grid of radiating elements behind dark glass that a beam
+        // sweeps across (steering the jamming), whips at its top corners
+        const ai = 0.108, ah = 0.13;
+        at(tri(ai + 0.008, 0.012, GEN.gunmetalDark, 0, 0.14), 0, hy, 0, r); // armored skirt under it
+        at(tri(ai, ah, GEN.armor, 0, 0.14), 0, hy + 0.012, 0, r);
+        const side = 2 * ai * Math.sqrt(3) * (1 - 2 * 0.14), w = side * 0.78, h = ah * 0.7, rows = 5, cols = 7;
+        for (const fa of FACES) {
+          const g = onFace(fa, ai + 0.001, hy + 0.012 + ah * 0.15);
+          joint(at(box(w + 0.01, h + 0.01, 0.004, GEN.gunmetalDark, 0.002), 0, -0.005, 0, g));
+          joint(at(box(w, h, 0.003, GEN.darkGlass, 0.001), 0, 0, 0.002, g));
+          for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) joint(at(box(w / cols * 0.5, h / rows * 0.5, 0.002, inlay, 0.0005), -w / 2 + (j + 0.5) * (w / cols), (i + 0.25) * (h / rows), 0.0035, g));
+          const sweep = joint(at(box(0.006, h, 0.002, lit, 0.0005), 0, 0, 0.005, g));
+          this.scans.push({ m: sweep, w });
+        }
+        const capY = hy + 0.012 + ah;
+        at(tri(ai - 0.006, 0.012, GEN.gunmetalDark, 0, 0.14), 0, capY, 0, r);
+        joint(at(triLoop(ai - 0.005, 0.0025, lit, 0.14), 0, capY + 0.006, 0, r));
+        const ct = capY + 0.012;
+        for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(ai - 0.006, 0.14) - 0.01), ct, Math.cos(ca) * (cornerR(ai - 0.006, 0.14) - 0.01)), ca, 0.08, 0.15, 'sleeve'));
+        joint(at(cyl(0.011, 0.04, GEN.armor, 10), 0, ct, 0, r));
+        lamp(ct + 0.04, r); headTop = ct + 0.06;
+      }
+      // the head's leads: two loose loops from the lid up to the head's underside (gear to gear)
+      for (const [fa, lat] of [[180 * D, 0.03], [300 * D, -0.03]] as [number, number][]) {
+        const a = V(Math.sin(fa) * 0.06 + Math.cos(fa) * lat, lidTop - 0.004, Math.cos(fa) * 0.06 - Math.sin(fa) * lat);
+        const b = V(Math.sin(fa) * 0.05, hy + 0.006, Math.cos(fa) * 0.05);
+        r.add(cable(a, b, 0.0, 0.006, SHEATH, V(Math.sin(fa) * 0.05, 0, Math.cos(fa) * 0.05)));
+      }
+    }
+    void headTop;
 
     /* ------------------------------------------------------- the power brick */
-    // Same spot every tier, on the lower plinth layer in front of the bay.
+    // On the lower plinth layer by the front corner, cabled into the case.
     {
       const ba = 15 * D, br = 0.29;
       const bg = at(new THREE.Group(), Math.sin(ba) * br, lowDeck, Math.cos(ba) * br, r); bg.rotation.y = ba + (T === 1 ? 0.35 : 0) + Math.PI / 2;
       let by = 0;
       if (T >= 2) { joint(at(box(0.1, 0.006, 0.062, GEN.gunmetalDark, 0.002), 0, 0, 0, bg)); by = 0.006; } // mounting plate
-      if (T === 4) { joint(at(box(0.09, 0.05, 0.056, GEN.armor, 0.006), 0, by, 0, bg)); joint(at(box(0.05, 0.004, 0.003, lit, 0.001), 0, by + 0.035, 0.0285, bg)); } // armored housing
+      if (T === 4) { joint(at(box(0.09, 0.05, 0.056, GEN.armor, 0.006), 0, by, 0, bg)); joint(at(box(0.05, 0.004, 0.003, lit, 0.001), 0, by + 0.035, 0.0285, bg)); }
       else {
         joint(at(box(0.075, 0.04, 0.048, GEN.gunmetalDark, 0.007), 0, by, 0, bg));
-        joint(at(box(0.01, 0.005, 0.003, lit, 0.001), 0.022, by + 0.025, 0.0245, bg)); // its LED
-        if (T >= 2) for (const sx of [-1, 1]) joint(at(box(0.008, 0.044, 0.052, GEN.trim, 0.002), sx * 0.024, by - 0.001, 0, bg)); // straps
-        if (T === 3) for (let k = 0; k < 6; k++) joint(at(box(0.004, 0.012, 0.04, GEN.fin, 0.001), -0.03 + k * 0.011, by + 0.04, 0, bg)); // heat sink
+        joint(at(box(0.01, 0.005, 0.003, lit, 0.001), 0.022, by + 0.025, 0.0245, bg));
+        if (T >= 2) for (const sx of [-1, 1]) joint(at(box(0.008, 0.044, 0.052, GEN.trim, 0.002), sx * 0.024, by - 0.001, 0, bg));
+        if (T === 3) for (let k = 0; k < 6; k++) joint(at(box(0.004, 0.012, 0.04, GEN.fin, 0.001), -0.03 + k * 0.011, by + 0.04, 0, bg));
       }
-      if (T >= 2) joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.016, 10).rotateZ(Math.PI / 2), GEN.trim), -0.048, by + 0.02, 0, bg)); // connector
+      if (T >= 2) joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.016, 10).rotateZ(Math.PI / 2), GEN.trim), -0.048, by + 0.02, 0, bg));
       bg.updateMatrixWorld(true);
       const end = bg.localToWorld(V(T >= 2 ? -0.054 : -0.036, by + 0.02, 0)).sub(r.position);
-      const into = cabPt(-cw * 0.25, 0.018, door - 0.004);
-      r.add(cable(end, into, 0.025, 0.006, SHEATH, V(0, 0.02, 0)));
-      if (T === 1) { const tp = cabPt(-cw * 0.25, 0.018, door + 0.004); joint(at(box(0.016, 0.014, 0.006, SHEATH, 0.002), tp.x, tp.y - 0.007, tp.z, r)).rotation.y = BAY; } // the tape over the hole
+      r.add(cable(end, casePt(60 * D, caseY + 0.018, -0.03), 0.02, 0.0065, SHEATH, V(0, 0.015, 0)));
+      if (T === 1) { const tp = casePt(60 * D, caseY + 0.018, -0.03).add(V(Math.sin(60 * D) * 0.008, 0, Math.cos(60 * D) * 0.008)); joint(at(box(0.016, 0.014, 0.006, SHEATH, 0.002), tp.x, tp.y - 0.007, tp.z, r)).rotation.y = 60 * D; } // tape over the hole
     }
 
     /* -------------------------------------------------------------- the amps */
-    const amps: THREE.Group[] = [];
-    const ampOnLeg = (a: number, yb: number, w: number, h: number, crooked: number) => {
-      const p = leg(a, yb + h / 2);
-      const g = at(new THREE.Group(), p.x, yb, p.z, r); g.rotation.y = a; g.rotation.z = crooked;
-      joint(at(box(0.022, h * 0.7, 0.026, GEN.gunmetal, 0.003), 0, h * 0.15, 0.008, g)); // the bracket, strapped over the leg
-      for (const yy of [h * 0.25, h * 0.75]) joint(at(ring(legR + 0.0025, 0.0022, GEN.trim, 12), 0, yy, 0, g)); // hose clamps
-      at(box(w, h, 0.042, GEN.armor, 0.006), 0, 0, 0.042, g);
-      for (let k = 0; k < 6; k++) joint(at(box(0.0035, h - 0.014, 0.014, GEN.trim, 0.001), (k - 2.5) * (w / 7), 0.007, 0.068, g)); // fins
-      joint(at(box(w * 0.7, 0.005, 0.003, this.heat, 0.001), 0, h - 0.014, 0.0635, g)); // heat glow
-      if (T === 4) for (const sx of [-1, 1]) joint(at(box(0.006, h + 0.006, 0.05, GEN.gunmetalDark, 0.002), sx * (w / 2 + 0.004), -0.003, 0.046, g)); // heat shroud cheeks
-      amps.push(g);
-      return g;
-    };
+    // Finned amplifiers bolted to the back faces (II one, III two and a fan unit, IV a cooling stack), cabled in.
     if (T >= 2) {
-      const a1 = ampOnLeg(120 * D, y0 + 0.11, 0.064, 0.075, T === 2 ? 0.06 : 0);
-      if (T >= 3) { // a fan bolted on top of the first amp
-        at(box(0.05, 0.02, 0.04, GEN.gunmetalDark, 0.004), 0, 0.075, 0.042, a1);
-        const rotor = at(new THREE.Group(), 0, 0.0955, 0.042, a1);
-        for (let k = 0; k < 4; k++) joint(at(box(0.04, 0.003, 0.008, GEN.trim, 0.001), 0, 0, 0, rotor)).rotation.y = (k * Math.PI) / 4;
-        this.fans.push(rotor);
-        ampOnLeg(240 * D, y0 + 0.2, 0.05, 0.06, -0.04); // a second, smaller amp, higher on the other back leg
+      const amp = (fa: number, lat: number, w: number, h: number, y: number) => {
+        const g = onFace(fa, C.inr, y); g.position.x += Math.cos(fa) * lat; g.position.z -= Math.sin(fa) * lat;
+        joint(at(box(w, h, 0.03, GEN.gunmetalDark, 0.004), 0, 0, 0.015, g));
+        for (let k = 0; k < 5; k++) joint(at(box(0.004, h * 0.8, 0.012, GEN.fin, 0.001), -w * 0.36 + (k * w * 0.72) / 4, h * 0.1, 0.034, g));
+        joint(at(box(w * 0.6, 0.004, 0.003, this.heat, 0.001), 0, h * 0.88, 0.0305, g)); // heat glow
+        return g;
+      };
+      const a1 = amp(180 * D, 0.025, 0.06, 0.07, caseY + 0.02);
+      r.add(cable(a1.localToWorld(V(0.02, 0.06, 0.03)).sub(r.position), casePt(180 * D, caseTop - 0.006, -0.04), 0.015, 0.006, SHEATH, V(Math.sin(180 * D) * 0.03, 0, Math.cos(180 * D) * 0.03)));
+      if (T >= 3) {
+        const a2 = amp(300 * D, -0.02, 0.05, 0.06, caseY + 0.025);
+        r.add(cable(a2.localToWorld(V(-0.015, 0.05, 0.03)).sub(r.position), casePt(300 * D, caseTop - 0.006, 0.035), 0.015, 0.006, SHEATH, V(Math.sin(300 * D) * 0.03, 0, Math.cos(300 * D) * 0.03)));
+        // a fan unit on top of the first amp
+        const f = at(new THREE.Group(), 0, 0.07, 0.015, a1);
+        joint(at(box(0.05, 0.012, 0.03, GEN.gunmetal, 0.003), 0, 0, 0, f));
+        const rot = at(new THREE.Group(), 0, 0.013, 0, f);
+        for (let k = 0; k < 4; k++) joint(at(box(0.04, 0.003, 0.008, GEN.trim, 0.001), 0, 0, 0, rot)).rotation.y = (k * Math.PI) / 4;
+        this.fans.push(rot);
       }
-      if (T === 4) ampOnLeg(120 * D, y0 + 0.24, 0.056, 0.06, 0.03); // a third, stacked over the first amp's fan
-    }
-
-    /* ------------------------------------------------------------ the panels */
-    // Sector panels on standoff arms at a face's X brace crossing, one per face from III (three sectors).
-    const panelOn = (fa: number, yc: number, crooked: number) => {
-      const c = face(fa, yc);
-      const g = at(new THREE.Group(), c.x, yc, c.z, r); g.rotation.y = fa;
-      joint(at(box(0.03, 0.03, 0.004, GEN.gunmetal, 0.001), 0, -0.015, 0, g)); // gusset at the crossing
-      joint(at(box(0.016, 0.016, 0.06, GEN.gunmetal, 0.003), 0, -0.008, 0.026, g)); // standoff arm
-      joint(at(cyl(0.007, 0.17, GEN.trim, 10), 0, -0.085, 0.06, g)); // mounting pipe
-      const pg = at(new THREE.Group(), 0, 0, 0.082, g); pg.rotation.z = crooked; pg.rotation.x = 0.07;
-      const pw = 0.052, ph = 0.13;
-      for (const yy of [-0.04, 0.04]) {
-        if (T === 2) joint(at(ring(0.009, 0.0022, GEN.trim, 12), 0, yy, -0.022, pg)); // hose clamps round the pipe
-        else joint(at(box(0.026, 0.012, 0.03, GEN.gunmetal, 0.003), 0, yy - 0.006, -0.016, pg)); // U-clamps
+      if (T === 4) for (const fa of [180 * D, 300 * D]) { // a cooling stack: tall fins up the back faces' far ends
+        const g = onFace(fa, C.inr, caseY); g.position.x -= Math.cos(fa) * 0.05; g.position.z += Math.sin(fa) * 0.05;
+        for (let k = 0; k < 4; k++) joint(at(box(0.004, C.h * 0.85, 0.016, GEN.fin, 0.001), -0.012 + k * 0.008, C.h * 0.06, 0.008, g));
       }
-      if (T === 4) for (let k = 0; k < 4; k++) joint(at(box(pw * 0.8, 0.003, 0.012, GEN.fin, 0.001), 0, -0.05 + k * 0.03, -0.015, pg)); // heat sink behind
-      at(box(pw, ph, 0.02, T === 4 ? GEN.gunmetalDark : GEN.gunmetal, 0.005), 0, -ph / 2, -0.008, pg);
-      if (T >= 3) joint(at(box(pw - 0.006, ph - 0.01, 0.01, GLASSFIBER, 0.005), 0, -ph / 2 + 0.005, 0.008, pg)); // radome
-      for (const sx of [-1, 0, 1]) joint(at(box(0.0045, ph * 0.74, 0.003, inlay, 0.001), sx * pw * 0.26, -ph * 0.37 - 0.008, T >= 3 ? 0.0135 : 0.0035, pg)); // emitter strips
-      if (T === 4) for (const sx of [-1, 1]) joint(at(box(0.008, ph + 0.008, 0.03, GEN.armor, 0.002), sx * (pw / 2 + 0.003), -ph / 2 - 0.004, -0.004, pg)); // armored edges
-      g.updateMatrixWorld(true);
-      return { g, back: (x: number, yy: number) => g.localToWorld(V(x, yy, 0.06)).sub(r.position) };
-    };
-    const panels: ReturnType<typeof panelOn>[] = [];
-    const panelY = y0 + [0, 0.25, 0.29, 0.29][T - 1];
-    if (T >= 2) panels.push(panelOn(300 * D, panelY, T === 2 ? 0.08 : 0));
-    if (T >= 3) { panels.push(panelOn(60 * D, panelY, 0)); panels.push(panelOn(180 * D, panelY, 0)); }
-
-    // (No walkway, railing or ladder since round 52: they're human-scale cues; the panels hang off the mast itself.)
-
-    /* ------------------------------------------- cable management: none */
-    // Leads nobody tidied, each connecting two real things, hanging in loose loops between the gear. (Round 53: none run
-    // down the legs any more; the power reaches the head through the frame, user: "why doesn't that get power through
-    // the existing frame?")
-    const cab = [0.009, 0.0095, 0.01, 0.011][T - 1] * (chunky ? 1.55 : 1);
-    const hang = (a: THREE.Vector3, b: THREE.Vector3, rad = cab, push?: THREE.Vector3, sag = 0.32) => r.add(cable(a, b, a.distanceTo(b) * sag, rad, SHEATH, push));
-    const cabTop = (x: number) => cabPt(x, ch - 0.01, cz);
-    // (Round 53: no runs down the legs; the power reaches the head through the frame itself, lit up the legs.)
-    if (T >= 2) {
-      const a1 = amps[0]; a1.updateMatrixWorld(true);
-      const a1b = a1.localToWorld(V(0, 0.004, 0.042)).sub(r.position), a1t = a1.localToWorld(V(-0.02, 0.07, 0.03)).sub(r.position);
-      r.add(cable(cabTop(0.04), a1b, 0.05, cab, SHEATH, V(0.03, 0, -0.02)));
-      r.add(cable(a1t, panels[0].back(0.0, -0.07), 0.04, cab, SHEATH));
     }
-    if (T >= 3) {
-      const a2 = amps[1]; a2.updateMatrixWorld(true);
-      r.add(cable(cabTop(-0.045), a2.localToWorld(V(0, 0.004, 0.042)).sub(r.position), 0.06, cab, SHEATH, V(-0.03, 0, -0.02)));
-      for (const [i, fa] of [[1, 60 * D], [2, 180 * D]] as [number, number][])
-        r.add(cable(cabTop(i === 1 ? 0.03 : -0.03), panels[i].back(0, -0.07), 0.08, cab, SHEATH, V(Math.sin(fa) * 0.04, 0, Math.cos(fa) * 0.04)));
-    }
-    if (T === 4) {
-      // the Yagi's feed: a short service loop off the rotator, down into the cap plate (power from the frame)
-      hang(V(0, pipeTop + 0.008, 0.024), V(0.02, top + 0.003, 0.03), cab * 1.15, V(0, 0, 0.05), 0.4);
-      const a3 = amps[2]; a3.updateMatrixWorld(true);
-      r.add(cable(a3.localToWorld(V(0, 0.004, 0.042)).sub(r.position), amps[0].localToWorld(V(0.02, 0.07, 0.042)).sub(r.position), 0.03, cab, SHEATH, V(0.02, 0, 0)));
-      // a cable reel on the lower deck, front left, paying out to the cabinet
-      const ra = -12 * D, rp = V(Math.sin(ra) * 0.303, lowDeck, Math.cos(ra) * 0.303);
-      const rl = at(new THREE.Group(), rp.x, rp.y, rp.z, r); rl.rotation.y = ra;
-      for (const sx of [-1, 1]) joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.006, 16).rotateZ(Math.PI / 2), GEN.gunmetal), sx * 0.022, 0.046, 0, rl));
-      joint(at(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 14).rotateZ(Math.PI / 2), GEN.rubber), 0, 0.046, 0, rl));
-      for (const sx of [-1, 1]) joint(at(box(0.006, 0.046, 0.02, GEN.trim, 0.002), sx * 0.028, 0, 0, rl));
-      r.add(cable(V(rp.x, rp.y + 0.07, rp.z), cabPt(-cw / 2 + 0.01, 0.03, door - 0.01), 0.03, cab, SHEATH, V(0, 0.01, 0.02)));
+
+    // the shared power foundation (round 53; see Foundation in kit): its conduits run in under the case's three faces
+    {
+      const L = T === 1 ? [[0.24, 0, 0.045], [0.175, 0.045, 0.04]] : [[0.275, 0, 0.03], [0.23, 0.03, 0.045], [T >= 3 ? 0.19 : 0.175, 0.075, 0.04]];
+      this.powerBase = new Foundation(r, {
+        tier: T, color: COL,
+        layers: L.map(([inr, y, h]) => ({ outline: (i: number) => triPts(inr - i), y, h })),
+        feeds: FACES.map((a) => ({ a, foot: V(Math.sin(a) * (C.inr + 0.016), 0, Math.cos(a) * (C.inr + 0.016)) })),
+      });
     }
 
     /* ------------------------------------------- waves between the whips */
@@ -634,8 +532,8 @@ export class Jammer extends Tower3D {
     }
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
-    // the Yagi turns round smoothly at one steady rate (about 12 s a turn), never toward anything
-    if (this.yagi) this.yagi.rotation.y += dt * 0.52;
+    // IV: a beam sweeps back and forth across each array face (steering the jamming), quicker under load
+    for (const [i, sc] of this.scans.entries()) sc.m.position.x = Math.sin(t * (0.9 + 0.8 * this.level + g) + i * 2.1) * sc.w * 0.46;
     // the readout shows the latency it's inflicting on whatever is in the field
     const wantPing = near ? 40 + 30 * this.tier + 700 * g : 12;
     this.ping += (wantPing - this.ping) * Math.min(1, dt * 0.9);

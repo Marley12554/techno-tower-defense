@@ -17,6 +17,7 @@ import { ThrottlerHourglass } from '../../src/render3d/hourglass';
 import { Jammer, JAMMER_COL } from '../../src/render3d/jammer';
 import { JammerR43 } from '../../src/render3d/legacy/r43-jammer';
 import { JammerR46 } from '../../src/render3d/legacy/r46-jammer';
+import { JammerR54 } from '../../src/render3d/legacy/r54-jammer';
 { const j = new URLSearchParams(location.search).get('jcol'); if (j && /^[0-9a-f]{6}$/i.test(j)) JAMMER_COL.set('#' + j); } // ?jcol=00e5ff: try a Jammer shade
 import { ThrottlerR10 } from '../../src/render3d/legacy/r10-throttler';
 import { ThrottlerR11 } from '../../src/render3d/legacy/r11-throttler';
@@ -55,20 +56,20 @@ const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean;
 type Version = 'chunky' | 'r46' | 'r43' | 'hg' | 'current' | 'apex' | 'dlk' | 'r32' | 'r25' | 'r24' | 'r22' | 'r18' | 'r17' | 'r16' | 'r15' | 'r14' | 'r13' | 'r12' | 'r11' | 'r10' | 'r8a' | 'r8b' | 'r7' | 'r6' | 'r5' | 'r4';
 const VERSIONS: Record<Lineage, { id: Version | '2d'; label: string }[]> = {
   inspector: [{ id: 'current', label: 'Current (round 10 · v3 Array lineage)' }, { id: 'r8a', label: 'Round 8 A · camera on a yoke' }, { id: 'r8b', label: 'Round 8 B · anxious robot' }, { id: 'r6', label: 'Round 6 · eye in a socket' }, { id: 'r5', label: 'Round 5 · camera on a yoke' }, { id: 'r4', label: 'Round 4 · first 3D' }, { id: '2d', label: 'Original 2D frames' }],
-  throttler: [{ id: 'dlk', label: 'Deadlock concepts (round 33) · A hourglass, B governor, beside Panopticon and Breach' }, { id: 'current', label: 'Current (round 53 · stylized: fewer, thicker members and cables)' }, { id: 'chunky', label: 'Round 52 · the realistic lattice, for comparison' }, { id: 'r46', label: 'Round 46 · one straight taper, range edge and rings' }, { id: 'r43', label: 'Round 43 · the first Jammer (case with a telescoping mast)' }, { id: 'hg', label: 'Round 42 · lag machine with the hourglass (Throttler)' }, { id: 'r32', label: 'Round 32 · optical barrel (the pot)' }, { id: 'r11', label: 'Round 11 · core on a rod' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
+  throttler: [{ id: 'dlk', label: 'Deadlock concepts (round 33) · A hourglass, B governor, beside Panopticon and Breach' }, { id: 'current', label: 'Current (round 55 · portable jammer, field unit, EW station, phased array)' }, { id: 'chunky', label: 'Round 54 · the lattice mast, for comparison' }, { id: 'r46', label: 'Round 46 · one straight taper, range edge and rings' }, { id: 'r43', label: 'Round 43 · the first Jammer (case with a telescoping mast)' }, { id: 'hg', label: 'Round 42 · lag machine with the hourglass (Throttler)' }, { id: 'r32', label: 'Round 32 · optical barrel (the pot)' }, { id: 'r11', label: 'Round 11 · core on a rod' }, { id: 'r10', label: 'Round 10 · flat iris' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
   sandbox: [{ id: 'current', label: 'Current (round 26 · loader cradle, artillery pods)' }, { id: 'r25', label: 'Round 25 · gatling clusters' }, { id: 'apex', label: 'The four tier IV apexes side by side' }, { id: 'r24', label: 'Round 24 · lobber line (frogs)' }, { id: 'r22', label: 'Round 22 · Hive and Breach beside the III towers' }, { id: 'r18', label: 'Round 18 · box body, all tiers' }, { id: 'r17', label: 'Round 17 · mounted capsule' }, { id: 'r16', label: 'Round 16 · bare capsule' }, { id: 'r15', label: 'Round 15 · concepts A and B' }, { id: 'r14', label: 'Round 14 · glass prism' }, { id: 'r13', label: 'Round 13 · emitter-post rig' }, { id: 'r12', label: 'Round 12 · golem' }, { id: 'r11', label: 'Round 11 · pods and crown' }, { id: 'r10', label: 'Round 10 · first tetromino vault' }, { id: 'r7', label: 'Previous 3D (rounds 4-7)' }, { id: '2d', label: 'Original 2D frames' }],
 };
 let version: Version = 'current';
 /** What the lab needs from any tower, whichever round it comes from. */
 interface LabTower { root: THREE.Group; range: number; locks: THREE.Vector3[]; onFire: ((e: FireEvent) => void) | null; update(dt: number, t: number, targets: THREE.Vector3[]): void }
 function makeTower(kind: Lineage, stage: Stage): LabTower {
-  if (stage === 'mk4') return (kind === 'inspector' ? new PanopticonBlockout() : version === 'r32' ? new DeadlockBlockout() : version === 'hg' ? new ThrottlerHourglass(4) : version === 'r43' ? new JammerR43(4) : version === 'r46' ? new JammerR46(4) : new Jammer(4, version !== 'chunky')) as unknown as LabTower; // apexes
+  if (stage === 'mk4') return (kind === 'inspector' ? new PanopticonBlockout() : version === 'r32' ? new DeadlockBlockout() : version === 'hg' ? new ThrottlerHourglass(4) : version === 'r43' ? new JammerR43(4) : version === 'r46' ? new JammerR46(4) : (version === 'chunky' ? new JammerR54(4) : new Jammer(4))) as unknown as LabTower; // apexes
   const tier = (stage === 'mk1' ? 1 : stage === 'mk2' ? 2 : 3) as 1 | 2 | 3;
   if (version === 'current' && kind === 'throttler') return new Jammer(tier) as unknown as LabTower;
   if (version === 'hg' && kind === 'throttler') return new ThrottlerHourglass(tier) as unknown as LabTower;
   if (version === 'r43' && kind === 'throttler') return new JammerR43(tier) as unknown as LabTower;
   if (version === 'r46' && kind === 'throttler') return new JammerR46(tier) as unknown as LabTower;
-  if (version === 'chunky' && kind === 'throttler') return new Jammer(tier, false) as unknown as LabTower;
+  if (version === 'chunky' && kind === 'throttler') return new JammerR54(tier) as unknown as LabTower;
   if (version === 'r8a' && kind === 'inspector') return new InspectorCamera(tier) as unknown as LabTower;
   if (version === 'r8b' && kind === 'inspector') return new InspectorRobot(tier) as unknown as LabTower;
   if (version === 'r11' && kind === 'throttler') return new ThrottlerR11(tier) as unknown as LabTower;
