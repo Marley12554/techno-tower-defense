@@ -16,8 +16,9 @@
  *   III Mobile EW station: a stubby two-stage mast off the case carrying a triangular head with three sector panels
  *       (the paddles' next generation) and three long sleeved whips, the waveforms between them; lit seams, a second
  *       amp and a fan unit
- *   IV  Phased-array system: the head becomes a three-faced array (a grid of radiating elements behind dark glass on
- *       each face, a beam sweeping across), whips at its top corners, an armored case with cooling stacks
+ *   IV  Phased-array system, built like a satellite (round 56): a pale hub on a wide rotator drum right on the lid,
+ *       three array panels folding out on booms as wings angled out and up (element grids behind dark glass, one beam
+ *       sweeping all three in step), whips at the hub's top corners, the pale case with an armor band and cooling stacks
  * Base: the shared power foundation (kit), its conduits running in under the case's faces.
  * Grind (IV) shows as load: the amps' heat glow builds, the fans spin faster, the readout climbs, the waves and the
  * array's sweep run quicker.
@@ -25,7 +26,7 @@
  * Photosensitivity: the waves change height, never brightness; bars rise and fall smoothly (beats around 1 Hz).
  */
 import * as THREE from 'three';
-import { Foundation, GEN, at, box, cyl, joint } from './kit';
+import { Foundation, GEN, at, box, cyl, joint, strut } from './kit';
 import { Tower3D } from './core';
 
 const D = Math.PI / 180;
@@ -201,6 +202,7 @@ export class Jammer extends Tower3D {
   private fans: THREE.Object3D[] = [];
   private heat: THREE.MeshStandardMaterial;
   private scans: { m: THREE.Mesh; w: number }[] = [];
+  private sweepPh = 0;
   private grind = 0;
   private ping = 14;
   private pingShown = -1;
@@ -254,7 +256,7 @@ export class Jammer extends Tower3D {
     const FACES = [60 * D, 180 * D, 300 * D], CORNERS = [0, 120 * D, 240 * D];
     /** A group on a face of a triangle of inradius `inr` at height y, facing out (+z). */
     const onFace = (fa: number, inr: number, y: number, parent: THREE.Object3D = r) => { const g = at(new THREE.Group(), Math.sin(fa) * inr, y, Math.cos(fa) * inr, parent); g.rotation.y = fa; return g; };
-    const shell = T === 4 ? GEN.armor : CASE;
+    const shell = CASE;
     at(tri(C.inr, C.h, shell, 0, CUT), 0, caseY, 0, r);
     at(tri(C.inr - 0.006, 0.012, GEN.gunmetalDark, 0, CUT), 0, caseTop, 0, r); // the lid
     if (T === 1) for (const ca of CORNERS) for (const yy of [caseY + 0.015, caseTop - 0.015]) { // bare screws at the corners
@@ -269,6 +271,7 @@ export class Jammer extends Tower3D {
       joint(at(triLoop(C.inr + 0.002, 0.003, GEN.trim, CUT), 0, caseTop - 0.002, 0, r)); // the lid seal
     }
     if (T >= 3) joint(at(triLoop(C.inr + 0.0015, 0.0025, lit, CUT), 0, caseY + C.h * 0.36, 0, r)); // light in the machined seam
+    if (T === 4) joint(at(tri(C.inr + 0.004, 0.026, GEN.armor, C.inr - 0.012, CUT), 0, caseY + C.h * 0.6, 0, r)); // IV: an armor band round the case
     // vents on the back faces
     for (const fa of [180 * D, 300 * D]) {
       const g = onFace(fa, C.inr + 0.001, caseY);
@@ -343,10 +346,10 @@ export class Jammer extends Tower3D {
       for (const sx of [-1, 0, 1]) joint(at(box(0.004, 0.062, 0.003, inlay, 0.001), sx * 0.016, 0.01, 0.0125, pn));
     }
 
-    /* ---------------------------------------------------- III-IV: the mast and head */
+    /* ---------------------------------------------- III: the mast and head / IV: the array */
     let headTop = lidTop;
-    if (T >= 3) {
-      const mH = T === 3 ? 0.1 : 0.12, rL = T === 3 ? 0.034 : 0.04, rU = T === 3 ? 0.025 : 0.03;
+    if (T === 3) {
+      const mH = 0.1, rL = 0.034, rU = 0.025;
       at(cyl(rL + 0.012, 0.014, GEN.armor, 3), 0, lidTop, 0, r); // the mast's foot plate
       at(cyl(rL, mH * 0.5, GEN.gunmetal, 16), 0, lidTop + 0.014, 0, r);
       joint(at(cyl(rL + 0.005, 0.012, GEN.trim, 16), 0, lidTop + 0.014 + mH * 0.5 - 0.006, 0, r)); // clamp collar
@@ -355,51 +358,58 @@ export class Jammer extends Tower3D {
       const headY = lidTop + 0.014 + mH;
       at(cyl(rU + 0.014, 0.02, GEN.armor, 16), 0, headY, 0, r); // rotator collar
       const hy = headY + 0.02;
-      if (T === 3) {
-        // the EW head: a triangular deck carrying three sector panels (one per face) and three long whips at its corners
-        const hi = 0.088;
-        at(tri(hi, 0.018, GEN.armor, 0, CUT), 0, hy, 0, r);
-        joint(at(triLoop(hi + 0.001, 0.0025, lit, CUT), 0, hy + 0.009, 0, r));
-        for (const fa of FACES) {
-          const g = onFace(fa, hi - 0.012, hy + 0.018); g.rotation.x = 0;
-          const pn = at(new THREE.Group(), 0, 0, 0, g); pn.rotation.x = 0.14;
-          joint(at(box(0.07, 0.1, 0.014, GLASSFIBER, 0.005), 0, 0, 0.004, pn));
-          for (const sx of [-1, 0, 1]) joint(at(box(0.0045, 0.074, 0.003, inlay, 0.001), sx * 0.02, 0.013, 0.0115, pn));
-        }
-        const ct = hy + 0.018;
-        for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(hi) - 0.006), ct, Math.cos(ca) * (cornerR(hi) - 0.006)), ca, 0.1, 0.17, 'sleeve'));
-        joint(at(cyl(0.01, 0.07, GLASSFIBER, 10, 0.008), 0, ct, 0, r)); // the omni in the middle
-        for (const yy of [0.025, 0.05]) joint(at(cyl(0.0105, 0.005, lit, 12), 0, ct + yy, 0, r));
-        lamp(ct + 0.07, r); headTop = ct + 0.09;
-      } else {
-        // the phased array: a three-faced head, each face a grid of radiating elements behind dark glass that a beam
-        // sweeps across (steering the jamming), whips at its top corners
-        const ai = 0.108, ah = 0.13;
-        at(tri(ai + 0.008, 0.012, GEN.gunmetalDark, 0, 0.14), 0, hy, 0, r); // armored skirt under it
-        at(tri(ai, ah, GEN.armor, 0, 0.14), 0, hy + 0.012, 0, r);
-        const side = 2 * ai * Math.sqrt(3) * (1 - 2 * 0.14), w = side * 0.78, h = ah * 0.7, rows = 5, cols = 7;
-        for (const fa of FACES) {
-          const g = onFace(fa, ai + 0.001, hy + 0.012 + ah * 0.15);
-          joint(at(box(w + 0.01, h + 0.01, 0.004, GEN.gunmetalDark, 0.002), 0, -0.005, 0, g));
-          joint(at(box(w, h, 0.003, GEN.darkGlass, 0.001), 0, 0, 0.002, g));
-          for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) joint(at(box(w / cols * 0.5, h / rows * 0.5, 0.002, inlay, 0.0005), -w / 2 + (j + 0.5) * (w / cols), (i + 0.25) * (h / rows), 0.0035, g));
-          const sweep = joint(at(box(0.006, h, 0.002, lit, 0.0005), 0, 0, 0.005, g));
-          this.scans.push({ m: sweep, w });
-        }
-        const capY = hy + 0.012 + ah;
-        at(tri(ai - 0.006, 0.012, GEN.gunmetalDark, 0, 0.14), 0, capY, 0, r);
-        joint(at(triLoop(ai - 0.005, 0.0025, lit, 0.14), 0, capY + 0.006, 0, r));
-        const ct = capY + 0.012;
-        for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(ai - 0.006, 0.14) - 0.01), ct, Math.cos(ca) * (cornerR(ai - 0.006, 0.14) - 0.01)), ca, 0.08, 0.15, 'sleeve'));
-        joint(at(cyl(0.011, 0.04, GEN.armor, 10), 0, ct, 0, r));
-        lamp(ct + 0.04, r); headTop = ct + 0.06;
+      // the EW head: a triangular deck carrying three sector panels (one per face) and three long whips at its corners
+      const hi = 0.088;
+      at(tri(hi, 0.018, GEN.armor, 0, CUT), 0, hy, 0, r);
+      joint(at(triLoop(hi + 0.001, 0.0025, lit, CUT), 0, hy + 0.009, 0, r));
+      for (const fa of FACES) {
+        const g = onFace(fa, hi - 0.012, hy + 0.018);
+        const pn = at(new THREE.Group(), 0, 0, 0, g); pn.rotation.x = 0.14;
+        joint(at(box(0.07, 0.1, 0.014, GLASSFIBER, 0.005), 0, 0, 0.004, pn));
+        for (const sx of [-1, 0, 1]) joint(at(box(0.0045, 0.074, 0.003, inlay, 0.001), sx * 0.02, 0.013, 0.0115, pn));
       }
+      const ct = hy + 0.018;
+      for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(hi) - 0.006), ct, Math.cos(ca) * (cornerR(hi) - 0.006)), ca, 0.1, 0.17, 'sleeve'));
+      joint(at(cyl(0.01, 0.07, GLASSFIBER, 10, 0.008), 0, ct, 0, r)); // the omni in the middle
+      for (const yy of [0.025, 0.05]) joint(at(cyl(0.0105, 0.005, lit, 12), 0, ct + yy, 0, r));
+      lamp(ct + 0.07, r); headTop = ct + 0.09;
       // the head's leads: two loose loops from the lid up to the head's underside (gear to gear)
       for (const [fa, lat] of [[180 * D, 0.03], [300 * D, -0.03]] as [number, number][]) {
         const a = V(Math.sin(fa) * 0.06 + Math.cos(fa) * lat, lidTop - 0.004, Math.cos(fa) * 0.06 - Math.sin(fa) * lat);
         const b = V(Math.sin(fa) * 0.05, hy + 0.006, Math.cos(fa) * 0.05);
         r.add(cable(a, b, 0.0, 0.006, SHEATH, V(Math.sin(fa) * 0.05, 0, Math.cos(fa) * 0.05)));
       }
+    } else if (T === 4) {
+      // the phased array, built like a satellite (user, round 56: the head on a rod read as a dumbbell): a pale hub sits
+      // on a wide rotator drum right on the lid, and the three array faces fold out from it on booms as panel wings,
+      // angled out and up; each a grid of radiating elements behind dark glass that one beam sweeps across, all three in
+      // step (steering the jamming); whips at the hub's top corners, a beacon in the middle
+      const dY = lidTop, hubY = dY + 0.03, hi = 0.074, hh = 0.1;
+      at(cyl(0.096, 0.03, GEN.armor, 32), 0, dY, 0, r); // the rotator drum (round: it turns)
+      joint(at(cyl(0.0975, 0.005, lit, 32), 0, dY + 0.018, 0, r));
+      at(tri(hi, hh, CASE, 0, CUT), 0, hubY, 0, r);
+      joint(at(tri(hi + 0.003, 0.022, GEN.armor, hi - 0.012, CUT), 0, hubY + hh * 0.42, 0, r)); // an armor band round the hub
+      const w = 0.16, h = 0.105, rows = 4, cols = 7;
+      for (const fa of FACES) {
+        const bf = V(Math.sin(fa) * (hi - 0.004), hubY + hh * 0.55, Math.cos(fa) * (hi - 0.004));
+        const wc = V(Math.sin(fa) * (hi + 0.13), hubY + hh * 0.95, Math.cos(fa) * (hi + 0.13));
+        joint(at(box(0.026, 0.026, 0.018, GEN.armor, 0.003), bf.x, bf.y - 0.013, bf.z, r)).rotation.y = fa; // the hinge
+        r.add(joint(strut(bf, wc, 0.009, GEN.gunmetal)));
+        const g = at(new THREE.Group(), wc.x, wc.y, wc.z, r); g.rotation.y = fa;
+        const pn = at(new THREE.Group(), 0, 0, 0, g); pn.rotation.x = -0.4; // facing out and up
+        joint(at(box(w + 0.012, h + 0.012, 0.012, GEN.armor, 0.003), 0, -(h + 0.012) / 2, -0.006, pn));
+        joint(at(box(w, h, 0.003, GEN.darkGlass, 0.001), 0, -h / 2, 0.0015, pn));
+        for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) joint(at(box((w / cols) * 0.5, (h / rows) * 0.5, 0.002, inlay, 0.0005), -w / 2 + (j + 0.5) * (w / cols), -h / 2 + (i + 0.25) * (h / rows), 0.0035, pn));
+        const sweep = joint(at(box(0.006, h, 0.002, lit, 0.0005), 0, -h / 2, 0.005, pn));
+        this.scans.push({ m: sweep, w });
+      }
+      const capY = hubY + hh;
+      at(tri(hi - 0.004, 0.012, GEN.gunmetalDark, 0, CUT), 0, capY, 0, r);
+      joint(at(triLoop(hi - 0.003, 0.0025, lit, CUT), 0, capY + 0.006, 0, r));
+      const ct = capY + 0.012;
+      for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(hi - 0.004) - 0.008), ct, Math.cos(ca) * (cornerR(hi - 0.004) - 0.008)), ca, 0.12, 0.15, 'sleeve'));
+      joint(at(cyl(0.011, 0.045, GEN.armor, 10), 0, ct, 0, r));
+      lamp(ct + 0.045, r); headTop = ct + 0.065;
     }
     void headTop;
 
@@ -533,7 +543,10 @@ export class Jammer extends Tower3D {
     for (const f of this.fans) f.rotation.y += dt * (6 + 10 * g);
     this.heat.emissiveIntensity += 1.6 * g;
     // IV: a beam sweeps back and forth across each array face (steering the jamming), quicker under load
-    for (const [i, sc] of this.scans.entries()) sc.m.position.x = Math.sin(t * (0.9 + 0.8 * this.level + g) + i * 2.1) * sc.w * 0.46;
+    // one phase for all three faces, advanced by its own speed each frame (round 56: deriving it from the clock times a
+    // changing speed made it jump wildly when a hostile came in), so the sweep stays in step and only eases quicker
+    this.sweepPh += dt * (1.3 + 1.1 * this.level + 0.8 * g);
+    for (const sc of this.scans) sc.m.position.x = Math.sin(this.sweepPh) * sc.w * 0.46;
     // the readout shows the latency it's inflicting on whatever is in the field
     const wantPing = near ? 40 + 30 * this.tier + 700 * g : 12;
     this.ping += (wantPing - this.ping) * Math.min(1, dt * 0.9);
