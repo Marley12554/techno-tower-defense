@@ -317,10 +317,10 @@ export class Jammer extends Tower3D {
       const b0 = s.localToWorld(V(0, 0.008, 0)).sub(r.position), b1 = s.localToWorld(V(0, 0.008 + len, 0)).sub(r.position);
       return { base: b0, dir: b1.sub(b0).normalize(), len };
     };
-    // round the lid's edge: I two rubber ducks per edge (one knocked crooked) / II three coiled whips per edge / III-IV
-    // two ducks per edge stay on the case under the mast
+    // round the lid's edge (round 57, continuity: nothing is lost going up): I two rubber ducks per edge (one knocked
+    // crooked) / II three coiled whips per edge, lit windings / III-IV the same nine coiled whips, kept round the head
     {
-      const per = T === 2 ? 3 : 2, kind = T === 2 ? 'coil' : 'duck', len = [0.1, 0.13, 0.085, 0.085][T - 1];
+      const per = T === 1 ? 2 : 3, kind = T === 1 ? 'duck' : 'coil', len = [0.1, 0.13, 0.12, 0.12][T - 1];
       const edge = triPts(C.inr - 0.016, CUT);
       let n = 0;
       for (let k = 0; k < 3; k++) {
@@ -384,7 +384,7 @@ export class Jammer extends Tower3D {
       // on a wide rotator drum right on the lid, and the three array faces fold out from it on booms as panel wings,
       // angled out and up; each a grid of radiating elements behind dark glass that one beam sweeps across, all three in
       // step (steering the jamming); whips at the hub's top corners, a beacon in the middle
-      const dY = lidTop, hubY = dY + 0.03, hi = 0.074, hh = 0.1;
+      const dY = lidTop, hubY = dY + 0.03, hi = 0.088, hh = 0.1; // the hub matches III's head deck
       at(cyl(0.096, 0.03, GEN.armor, 32), 0, dY, 0, r); // the rotator drum (round: it turns)
       joint(at(cyl(0.0975, 0.005, lit, 32), 0, dY + 0.018, 0, r));
       at(tri(hi, hh, CASE, 0, CUT), 0, hubY, 0, r);
@@ -407,9 +407,20 @@ export class Jammer extends Tower3D {
       at(tri(hi - 0.004, 0.012, GEN.gunmetalDark, 0, CUT), 0, capY, 0, r);
       joint(at(triLoop(hi - 0.003, 0.0025, lit, CUT), 0, capY + 0.006, 0, r));
       const ct = capY + 0.012;
-      for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(hi - 0.004) - 0.008), ct, Math.cos(ca) * (cornerR(hi - 0.004) - 0.008)), ca, 0.12, 0.15, 'sleeve'));
-      joint(at(cyl(0.011, 0.045, GEN.armor, 10), 0, ct, 0, r));
-      lamp(ct + 0.045, r); headTop = ct + 0.065;
+      // III's head carries over onto the hub's top: the three sector panels (now in armored frames), the whips at the
+      // corners at III's length, and the omni with its lit rings (a third ring, an armored base) under the beacon
+      for (const fa of FACES) {
+        const g = onFace(fa, hi - 0.016, ct);
+        const pn = at(new THREE.Group(), 0, 0, 0, g); pn.rotation.x = 0.14;
+        joint(at(box(0.078, 0.104, 0.018, GEN.armor, 0.004), 0, -0.002, 0.002, pn)); // armored frame
+        joint(at(box(0.07, 0.1, 0.014, GLASSFIBER, 0.005), 0, 0, 0.007, pn));
+        for (const sx of [-1, 0, 1]) joint(at(box(0.0045, 0.074, 0.003, inlay, 0.001), sx * 0.02, 0.013, 0.0145, pn));
+      }
+      for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(hi - 0.004) - 0.01), ct, Math.cos(ca) * (cornerR(hi - 0.004) - 0.01)), ca, 0.1, 0.17, 'sleeve'));
+      joint(at(cyl(0.016, 0.014, GEN.armor, 12), 0, ct, 0, r)); // the omni's armored base
+      joint(at(cyl(0.01, 0.07, GLASSFIBER, 10, 0.008), 0, ct + 0.014, 0, r));
+      for (const yy of [0.03, 0.05, 0.07]) joint(at(cyl(0.0105, 0.005, lit, 12), 0, ct + yy, 0, r));
+      lamp(ct + 0.084, r); headTop = ct + 0.104;
     }
     void headTop;
 
