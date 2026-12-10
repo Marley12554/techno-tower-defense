@@ -214,6 +214,12 @@ export class Jammer extends Tower3D {
   private clock = 0;
   private sput = 1;
   private level = 0;
+  private coreMat: THREE.MeshStandardMaterial | null = null;
+  private gyro: {
+    g: THREE.Group[]; mats: THREE.MeshStandardMaterial[];
+    collars: { m: THREE.Mesh; s: number; a: number; b: number; axis: 'x' | 'y' | 'z' }[][];
+    a: number[]; v: number[]; e: number[]; tgt: (number | null)[];
+  } | null = null;
 
   constructor(readonly tier: 1 | 2 | 3 | 4) {
     super();
@@ -417,10 +423,65 @@ export class Jammer extends Tower3D {
         for (const sx of [-1, 0, 1]) joint(at(box(0.0045, 0.074, 0.003, inlay, 0.001), sx * 0.02, 0.013, 0.0145, pn));
       }
       for (const ca of CORNERS) tips.push(whip(V(Math.sin(ca) * (cornerR(hi - 0.004) - 0.01), ct, Math.cos(ca) * (cornerR(hi - 0.004) - 0.01)), ca, 0.1, 0.17, 'sleeve'));
-      joint(at(cyl(0.016, 0.014, GEN.armor, 12), 0, ct, 0, r)); // the omni's armored base
-      joint(at(cyl(0.01, 0.07, GLASSFIBER, 10, 0.008), 0, ct + 0.014, 0, r));
-      for (const yy of [0.03, 0.05, 0.07]) joint(at(cyl(0.0105, 0.005, lit, 12), 0, ct + yy, 0, r));
-      lamp(ct + 0.084, r); headTop = ct + 0.104;
+      // Deadlock's gimbal emitter (user, round 58: IV needed a signature machine like the other apexes): the omni, its
+      // lit rings carried over, becomes the post a gyroscope turns on; three nested rings round the jamming core (the
+      // lamp and beacon grown up), each on its own axis. Idle they spin freely (the broadcast); under Grind they slow,
+      // drift into line and lit locking collars slide across each pivot one ring at a time, until all three stand
+      // concentric facing out, clamped: a literal gimbal lock. When the traffic leaves the collars pull back and the
+      // rings spin up again.
+      joint(at(cyl(0.016, 0.014, GEN.armor, 12), 0, ct, 0, r)); // the post's armored base
+      const R1 = 0.112, R2 = 0.084, R3 = 0.056, t1 = 0.0065, t2 = 0.006, t3 = 0.0052;
+      const cY = ct + 0.2, bY = cY - R1 - t1 - 0.0125; // the rings sweep a ball clear of the sector panels and whips
+      joint(at(cyl(0.01, bY - ct - 0.014, GLASSFIBER, 10, 0.009), 0, ct + 0.014, 0, r));
+      for (const k of [0.25, 0.5, 0.75]) joint(at(cyl(0.0105, 0.005, lit, 12), 0, ct + 0.014 + (bY - ct - 0.014) * k, 0, r));
+      joint(at(cyl(0.015, 0.0125, GEN.armor, 16), 0, bY, 0, r)); // the bearing the outer ring yaws on
+      joint(at(cyl(0.0155, 0.003, lit, 16), 0, bY + 0.005, 0, r));
+      joint(at(cyl(0.0035, cY - R1 + 0.002 - (bY + 0.006), GEN.gunmetal, 8), 0, bY + 0.006, 0, r)); // the yaw pin
+      const torus = (R: number, tb: number, mat: THREE.Material) => new THREE.Mesh(new THREE.TorusGeometry(R, tb, 8, 56), mat);
+      const lockMat = () => this.addGlow(COL, 0.35, 0.35);
+      const g1 = at(new THREE.Group(), 0, cY, 0, r);
+      const g2 = at(new THREE.Group(), 0, 0, 0, g1);
+      const g3 = at(new THREE.Group(), 0, 0, 0, g2);
+      // outer ring (XY plane, yaws about Y)
+      joint(at(torus(R1, t1, GEN.armor), 0, 0, 0, g1));
+      joint(at(torus(R1 - t1 * 0.85, 0.0017, lit), 0, 0, 0, g1));
+      joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), GEN.armor), 0, R1 + t1 * 0.6, 0, g1)); // finial
+      joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.0045, 10, 6), lit), 0, R1 + t1 * 0.6 + 0.007, 0, g1));
+      // middle ring (XZ plane, tilts about X on pins in the outer ring)
+      const m2 = joint(at(torus(R2, t2, GEN.armor), 0, 0, 0, g2)); m2.rotation.x = Math.PI / 2;
+      const l2 = joint(at(torus(R2 - t2 * 0.85, 0.0016, lit), 0, 0, 0, g2)); l2.rotation.x = Math.PI / 2;
+      // inner ring (YZ plane, rolls about Z on pins in the middle ring)
+      const m3 = joint(at(torus(R3, t3, GEN.armor), 0, 0, 0, g3)); m3.rotation.y = Math.PI / 2;
+      const l3 = joint(at(torus(R3 - t3 * 0.85, 0.0015, lit), 0, 0, 0, g3)); l3.rotation.y = Math.PI / 2;
+      // the core, held on two lit spokes in the inner ring
+      this.coreMat = this.addGlow(COL, 2.2, 2.2);
+      joint(at(new THREE.Mesh(new THREE.SphereGeometry(0.026, 20, 14), this.coreMat), 0, 0, 0, g3));
+      joint(at(cyl(0.0024, 2 * R3, lit, 8), 0, -R3, 0, g3));
+      // pins and the locking collars that slide across each pivot gap
+      const pivots = (parent: THREE.Object3D, Ro: number, to: number, Ri: number, ti: number, axis: 'x' | 'z') => {
+        const out: { m: THREE.Mesh; s: number; a: number; b: number; axis: 'x' | 'z' }[] = [];
+        const mat = lockMat();
+        for (const s of [-1, 1]) {
+          const lo = Ri - ti * 0.5, hi = Ro + to * 0.5;
+          const pin = joint(at(cyl(0.003, hi - lo, GEN.gunmetal, 8), 0, 0, 0, parent));
+          const ca = joint(at(cyl(0.0068, 0.0045, mat, 12), 0, 0, 0, parent));
+          if (axis === 'x') { pin.rotation.z = -s * Math.PI / 2; pin.position.x = s * lo; ca.rotation.z = -s * Math.PI / 2; }
+          else { pin.rotation.x = s * Math.PI / 2; pin.position.z = s * lo; ca.rotation.x = s * Math.PI / 2; }
+          // retracted against the outer member's inner face, engaged against the inner member
+          out.push({ m: ca, s, a: Ro - to - 0.0047, b: Ri + ti + 0.0002, axis });
+        }
+        return { mat, cs: out };
+      };
+      const p2 = pivots(g1, R1, t1, R2, t2, 'x'), p3 = pivots(g2, R2, t2, R3, t3, 'z');
+      const yawMat = lockMat();
+      const yawCollar = joint(at(cyl(0.0095, 0.008, yawMat, 14), 0, bY + 0.006, 0, r));
+      this.gyro = {
+        g: [g1, g2, g3], mats: [yawMat, p2.mat, p3.mat],
+        collars: [[{ m: yawCollar, s: 1, a: bY + 0.0045, b: cY - R1 - t1 - 0.002, axis: 'y' as const }], p2.cs, p3.cs],
+        a: [0.3, 1.1, 2.0], v: [0, 0, 0], e: [0, 0, 0], tgt: [null, null, null],
+      };
+      this.setGyro();
+      headTop = cY + R1 + 0.02;
     }
     void headTop;
 
@@ -516,6 +577,53 @@ export class Jammer extends Tower3D {
     }
   }
 
+  /** IV: puts the gimbal's rings at their angles and slides each locking collar to its extension. */
+  private setGyro(): void {
+    const G = this.gyro!;
+    G.g[0].rotation.y = G.a[0]; G.g[1].rotation.x = G.a[1]; G.g[2].rotation.z = G.a[2];
+    for (let i = 0; i < 3; i++) {
+      const e = THREE.MathUtils.smoothstep(G.e[i], 0, 1);
+      for (const c of G.collars[i]) {
+        const d = c.a + (c.b - c.a) * e;
+        if (c.axis === 'y') c.m.position.y = d;
+        else if (c.axis === 'x') c.m.position.x = c.s * d;
+        else c.m.position.z = c.s * d;
+      }
+      G.mats[i].emissiveIntensity += 2.4 * e;
+    }
+  }
+
+  /** IV: the rings spin freely, slowing with Grind; past each ring's threshold it glides into line (outer facing out,
+   *  the other two turned into its plane) and its collars slide in; as Grind drains they let go in reverse. */
+  private spinGyro(dt: number, g: number): void {
+    const G = this.gyro;
+    if (!G) return;
+    const W = [1.1, -1.7, 2.3], TH = [0.35, 0.6, 0.85], BASE = [0, Math.PI / 2, Math.PI / 2];
+    for (let i = 0; i < 3; i++) {
+      const held = G.tgt[i] !== null ? g >= TH[i] - 0.22 : g >= TH[i] - 0.12;
+      if (held) {
+        if (G.tgt[i] === null) { // the next aligned angle ahead of the way it's turning, so it never reverses
+          const k = (G.a[i] - BASE[i]) / Math.PI;
+          G.tgt[i] = BASE[i] + Math.PI * (G.v[i] >= 0 ? Math.ceil(k + 0.15) : Math.floor(k - 0.15));
+        }
+        const K = 14, d = G.tgt[i]! - G.a[i];
+        G.v[i] += (K * d - 2 * Math.sqrt(K) * G.v[i]) * dt;
+        if (g >= TH[i] && Math.abs(d) < 0.03) G.e[i] = Math.min(1, G.e[i] + dt * 3);
+      } else {
+        G.e[i] = Math.max(0, G.e[i] - dt * 4);
+        if (G.e[i] > 0.05) G.v[i] = 0;
+        else {
+          G.tgt[i] = null;
+          G.v[i] += (W[i] * (1 - 0.75 * g) - G.v[i]) * Math.min(1, dt * 0.9);
+        }
+      }
+      G.a[i] += G.v[i] * dt;
+      if (G.tgt[i] === null && Math.abs(G.a[i]) > 40) G.a[i] %= 2 * Math.PI;
+    }
+    this.setGyro();
+    if (this.coreMat) this.coreMat.emissiveIntensity += 2.0 * g;
+  }
+
   /** Redraws the ping readout (only when the number changes). */
   private drawPing(): void {
     const v = Math.min(999, Math.round(this.ping));
@@ -558,6 +666,7 @@ export class Jammer extends Tower3D {
     // changing speed made it jump wildly when a hostile came in), so the sweep stays in step and only eases quicker
     this.sweepPh += dt * (1.3 + 1.1 * this.level + 0.8 * g);
     for (const sc of this.scans) sc.m.position.x = Math.sin(this.sweepPh) * sc.w * 0.46;
+    this.spinGyro(dt, g);
     // the readout shows the latency it's inflicting on whatever is in the field
     const wantPing = near ? 40 + 30 * this.tier + 700 * g : 12;
     this.ping += (wantPing - this.ping) * Math.min(1, dt * 0.9);
