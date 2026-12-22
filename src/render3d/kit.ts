@@ -40,7 +40,8 @@ function finish<T extends THREE.Object3D>(o: T): T {
 /** Bevelled box, origin at bottom center. */
 export function box(w: number, h: number, d: number, mat: THREE.Material, r = 0.015): THREE.Mesh {
   const rr = Math.min(r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3);
-  const g = new RoundedBoxGeometry(w, h, d, 2, Math.max(0.001, rr));
+  // small parts get a single bevel step: at board zoom it looks the same for a third of the triangles
+  const g = new RoundedBoxGeometry(w, h, d, Math.min(w, h, d) < 0.03 ? 1 : 2, Math.max(0.001, rr));
   g.translate(0, h / 2, 0);
   return finish(new THREE.Mesh(g, mat));
 }

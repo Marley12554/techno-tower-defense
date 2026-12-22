@@ -640,7 +640,7 @@ export class Sim {
     return Array.from({ length: n }, (_, k) => at(f + (k - (n - 1) / 2) * gap));
   }
 
-  private inReach(t: Tower, m: Malware): boolean {
+  inReach(t: Tower, m: Malware): boolean {
     const dx = m.x + m.ox - (t.cx + 0.5), dy = m.y + m.oy - (t.cy + 0.5), d2 = dx * dx + dy * dy;
     const rr = t.stats.range + m.def.radius;
     return d2 <= rr * rr && d2 >= t.stats.minRange * t.stats.minRange;

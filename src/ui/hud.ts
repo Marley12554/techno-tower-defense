@@ -1,255 +1,215 @@
-/** Side panel, banners, coach marks and threat briefs. DOM over the canvas. */
-import type { Sim } from '../game/sim';
-import { MALWARE, TOWERS, TOWER_ORDER } from '../game/data';
+/**
+ * The interface round the board: a top strip (controls, sector, what's coming), and a console on the right with three
+ * tabs. Deploy holds the defenses, Asset the one that's selected, Log everything that's happened. The launch button and
+ * the newest log line stay visible whichever tab is open.
+ */
+import type { Sim, SimEvent, Tower } from '../game/sim';
+import { MALWARE, TOWERS, TOWER_ORDER, tierName } from '../game/data';
 import type { MalwareKind, TowerKind } from '../game/types';
-import { iconCanvas } from '../render/sprites';
 import { h, isTouch } from './dom';
 
-export const SHORT: Record<TowerKind, string> = { filter: 'Filter', throttle: 'Throttle', mortar: 'Mortar' };
-
 export const COUNTER: Record<MalwareKind, string> = {
-  worm: 'Counter: Sandbox Mortar splash on a long, packed route.',
-  spyware: 'Counter: Throttle fields with Packet Filters inside them. Mortar shells land behind it.',
-  trojan: 'Counter: heavy damage early, with splash waiting past the kill point for the worms inside.',
+  worm: 'Answer: Sandboxes over a long, packed route. Clusters shred them.',
+  spyware: 'Answer: Inspectors, with a Jammer holding it in range. Sandbox cells land behind it.',
+  trojan: 'Answer: Inspectors catch it early when they have nothing else to read. Remotes crack it.',
+  packet: "Slowing traffic slows these too. Their deadline is the price of a longer route.",
 };
-
+export type Tab = 'deploy' | 'asset' | 'log';
 export interface HudHooks {
-  pause(): void;
+  menu(): void;
+  freeze(): void;
   speed(): void;
   startWave(): void;
+  repair(): void;
   cardDown(kind: TowerKind, e: PointerEvent, el: HTMLElement): void;
+  icon(key: string): string;
+  tab(t: Tab): void;
 }
+const img = (src: string, size: number) => h('img', { src, width: size, height: size, alt: '', draggable: 'false' });
+const svg = (d: string) => { const s = h('span', { class: 'ico' }); s.innerHTML = `<svg viewBox="0 0 16 16" fill="currentColor">${d}</svg>`; return s; };
+const I = {
+  menu: '<rect x="2" y="3" width="12" height="1.8"/><rect x="2" y="7.1" width="12" height="1.8"/><rect x="2" y="11.2" width="12" height="1.8"/>',
+  pause: '<rect x="3.5" y="3" width="3" height="10"/><rect x="9.5" y="3" width="3" height="10"/>',
+  play: '<path d="M4 2.6 13 8 4 13.4z"/>',
+};
 
 export class Hud {
-  readonly panel: HTMLElement;
-  private bitsVal: HTMLElement;
-  private bitsBox: HTMLElement;
-  private integVal: HTMLElement;
-  private integBar: HTMLElement;
-  private integBox: HTMLElement;
   readonly cards = new Map<TowerKind, HTMLElement>();
-  private waveLabel: HTMLElement;
-  private chips: HTMLElement;
+  readonly asset = h('div', { class: 'pane asset' });
+  private top: HTMLElement;
+  private console: HTMLElement;
+  private bitsVal = h('b', { class: 'big' }, '0');
+  private bitsBox: HTMLElement;
+  private integVal = h('b', { class: 'big' }, '0');
+  private integBar = h('i');
+  private integBox: HTMLElement;
+  private repairBtn: HTMLButtonElement;
+  private repairCost = h('span', { class: 'cost' });
+  private panes: Record<Tab, HTMLElement>;
+  private tabs: Record<Tab, HTMLElement>;
   private go: HTMLButtonElement;
-  private goText: HTMLElement;
-  private goSub: HTMLElement;
-  private goFill: HTMLElement;
+  private goT = h('span', { class: 'go-t' });
+  private goS = h('span', { class: 'go-s' });
+  private goF = h('i', { class: 'go-f' });
+  private pauseBtn: HTMLButtonElement;
   private speedBtn: HTMLButtonElement;
-  private bannerEl: HTMLElement;
-  private coachEl: HTMLElement;
-  private briefEl: HTMLElement;
-  private shownBits = -1;
-  private targetBits = 0;
+  private next = h('div', { class: 'next' });
+  private wave = h('div', { class: 'wave' });
+  private link = h('div', { class: 'link', title: 'Legitimate packets delivered, and timed out' });
+  private logEl = h('div', { class: 'pane log' });
+  private foot = h('div', { class: 'c-foot' });
+  private bannerEl = h('div', { class: 'banner' });
+  private coachEl = h('div', { class: 'coach hidden' });
+  private briefEl = h('div', { class: 'brief hidden' });
+  private shown = -1;
   private chipsFor = -1;
-  private lastState = '';
-  private lastInteg = -1;
+  private last = { state: '', integ: -1, link: '', repair: '?' };
+  private purged = { n: 0, at: 0 };
+  tab: Tab = 'deploy';
 
-  constructor(private root: HTMLElement, sim: Sim, hooks: HudHooks) {
+  constructor(private root: HTMLElement, private sim: Sim, private hooks: HudHooks) {
     root.innerHTML = '';
-    const pauseBtn = h('button', { class: 'icon-btn', 'aria-label': 'Pause', onclick: () => hooks.pause() },
-      h('span', { class: 'pause-ico' }, h('i'), h('i')));
-    this.speedBtn = h('button', { class: 'icon-btn speed', 'aria-label': 'Speed', onclick: () => hooks.speed() }, '1×');
-    this.bitsVal = h('span', { class: 'val' }, '0');
-    this.bitsBox = h('div', { class: 'stat bits', title: 'Bits: spend them on defenses' }, h('span', { class: 'ico bit-ico' }), this.bitsVal);
-    this.integVal = h('span', { class: 'val' }, '0');
-    this.integBar = h('i');
-    this.integBox = h('div', { class: 'stat integ', title: 'Core integrity' },
-      h('span', { class: 'ico core-ico' }), this.integVal, h('div', { class: 'bar' }, this.integBar));
+    const sq = (label: string, fn: () => void, ...kids: (Node | string)[]) => h('button', { class: 'btn sq', 'aria-label': label, title: label, onclick: fn }, ...kids);
+    this.pauseBtn = sq('Pause', () => hooks.freeze(), svg(I.pause));
+    this.speedBtn = sq('Speed', () => hooks.speed(), '1x');
+    this.top = h('div', { class: 'top' }, sq('Menu', () => hooks.menu(), svg(I.menu)), this.pauseBtn, this.speedBtn,
+      h('div', { class: 'sector' }, h('b', {}, sim.level.name), h('span', {}, `SECTOR ${sim.level.sector}`)), h('div', { class: 'spacer' }), this.next, this.link, this.wave);
 
-    const cardsBox = h('div', { class: 'cards' });
+    this.bitsBox = h('div', { class: 'h-cell bits', title: 'Bits: spend them on defenses' }, h('span', { class: 'lbl' }, 'Bits'), this.bitsVal);
+    this.repairBtn = h('button', { class: 'btn repair', title: 'Repair the Core between waves. Costs more each time.', onclick: () => hooks.repair() }, 'Repair', this.repairCost);
+    this.integBox = h('div', { class: 'h-cell integ' }, h('span', { class: 'lbl' }, 'Core integrity'), this.integVal);
+    const head = h('div', { class: 'c-head' }, this.integBox, this.bitsBox, h('div', { class: 'bar inset' }, this.integBar), this.repairBtn);
+
+    const deploy = h('div', { class: 'pane deploy' });
     TOWER_ORDER.forEach((kind, k) => {
-      const def = TOWERS[kind];
-      const card = h('button', { class: 'card', 'data-kind': kind, 'aria-label': `${def.name}, ${def.cost} bits` },
-        iconCanvas(kind, 30),
-        h('span', { class: 'meta' }, h('span', { class: 'nm' }, SHORT[kind]), h('span', { class: 'cost' }, h('span', { class: 'bit-ico sm' }), String(def.cost))),
-        isTouch() ? null : h('kbd', {}, String(k + 1)),
-        h('span', { class: 'tip' }, h('b', {}, def.name), def.blurb, h('em', {}, `Strong: ${def.strong}`), h('em', { class: 'weak' }, `Weak: ${def.weak}`)),
-      );
+      const d = TOWERS[kind];
+      const card = h('button', { class: 'card raised', 'data-kind': kind, 'aria-label': `${d.name}, ${d.cost} bits` },
+        img(hooks.icon(`${kind}1`), 44),
+        h('span', { class: 'meta' }, h('b', {}, d.name), h('small', {}, d.role.split(' · ').slice(0, 2).join(' · ')), h('small', { class: 'vs' }, d.role.split(' · ')[2])),
+        h('span', { class: 'cost' }, String(d.cost)), isTouch() ? null : h('kbd', {}, String(k + 1)));
       card.addEventListener('pointerdown', (e) => hooks.cardDown(kind, e, card));
       card.addEventListener('contextmenu', (e) => e.preventDefault());
-      this.cards.set(kind, card);
-      cardsBox.append(card);
+      this.cards.set(kind, card); deploy.append(card);
     });
-
-    this.waveLabel = h('div', { class: 'wlabel' });
-    this.chips = h('div', { class: 'chips' });
-    this.goText = h('span', { class: 'go-t' });
-    this.goSub = h('span', { class: 'go-s' });
-    this.goFill = h('i', { class: 'go-fill' });
-    this.go = h('button', { class: 'go', onclick: () => hooks.startWave() }, this.goFill, this.goText, this.goSub);
-
-    this.panel = h('div', { class: 'panel' },
-      h('div', { class: 'p-row' }, pauseBtn, this.speedBtn),
-      h('div', { class: 'stats' }, this.bitsBox, this.integBox),
-      cardsBox,
-      h('div', { class: 'wave' }, this.waveLabel, this.chips, this.go),
-    );
-    this.bannerEl = h('div', { class: 'banner' });
-    this.coachEl = h('div', { class: 'coach hidden' });
-    this.briefEl = h('div', { class: 'brief hidden' });
-    root.append(this.panel, this.bannerEl, this.coachEl, this.briefEl);
-    this.shownBits = sim.bits;
-    this.bitsVal.textContent = String(sim.bits);
+    deploy.append(h('p', { class: 'hint' }, isTouch() ? 'Drag onto the grid, or tap to arm and tap to place.' : 'Drag onto the grid, or press 1 to 3 and click.'));
+    this.panes = { deploy, asset: this.asset, log: this.logEl };
+    const tab = (t: Tab, s: string) => h('button', { class: 'tab', onclick: () => { this.setTab(t); hooks.tab(t); } }, s);
+    this.tabs = { deploy: tab('deploy', 'Deploy'), asset: tab('asset', 'Asset'), log: tab('log', 'Log') };
+    this.go = h('button', { class: 'btn go', onclick: () => hooks.startWave() }, this.goF, this.goT, this.goS);
+    this.console = h('div', { class: 'console' }, head, h('div', { class: 'tabs' }, this.tabs.deploy, this.tabs.asset, this.tabs.log), deploy, this.asset, this.logEl, h('div', { class: 'launch' }, this.go), this.foot);
+    root.append(this.top, this.console, this.bannerEl, this.coachEl, this.briefEl);
+    this.shown = sim.bits; this.bitsVal.textContent = String(sim.bits);
+    this.setTab('deploy');
+    this.log('Session open. <u>DC-01</u> is yours to defend.');
   }
 
-  /** Center of the bits icon on screen, for flying tokens. */
-  counterPos(): [number, number] {
-    const r = this.bitsBox.querySelector('.ico')!.getBoundingClientRect();
-    return [r.left + r.width / 2, r.top + r.height / 2];
+  setTab(t: Tab): void {
+    this.tab = t;
+    for (const k of ['deploy', 'asset', 'log'] as Tab[]) { this.panes[k].classList.toggle('hidden', k !== t); this.tabs[k].classList.toggle('on', k === t); }
+    if (t === 'log') this.logEl.scrollTop = 0;
   }
 
-  bump(): void {
-    this.bitsBox.classList.remove('bump');
-    void this.bitsBox.offsetWidth;
-    this.bitsBox.classList.add('bump');
-  }
+  /** Center of the bits counter, for flying tokens. */
+  counterPos(): [number, number] { const r = this.bitsVal.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
+  private pulse(el: HTMLElement, cls: string): void { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  bump(): void { this.pulse(this.bitsBox, 'bump'); }
+  setArmed(kind: TowerKind | null): void { for (const [k, el] of this.cards) el.classList.toggle('armed', k === kind); }
+  setSpeed(n: number): void { this.speedBtn.textContent = `${n}x`; this.speedBtn.classList.toggle('on', n > 1); }
+  setFrozen(on: boolean): void { this.pauseBtn.replaceChildren(svg(on ? I.play : I.pause)); this.pauseBtn.classList.toggle('on', on); document.body.classList.toggle('frozen', on); }
 
-  setArmed(kind: TowerKind | null): void {
-    for (const [k, el] of this.cards) el.classList.toggle('armed', k === kind);
-  }
+  /* ------------------------------------------------------------------ log */
 
-  setSpeed(n: number): void {
-    this.speedBtn.textContent = `${n}×`;
-    this.speedBtn.classList.toggle('on', n > 1);
+  private stamp(): string { const t = Math.floor(this.sim.time); return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; }
+  /** `<b>` marks a threat, `<u>` one of ours. */
+  log(html: string): void {
+    const line = h('div', {}, h('span', { class: 't' }, this.stamp())), s = h('span'); s.innerHTML = html; line.append(s);
+    this.logEl.prepend(line); while (this.logEl.childElementCount > 60) this.logEl.lastElementChild!.remove();
+    this.foot.replaceChildren(line.cloneNode(true));
   }
+  private name(t: Tower): string { return `<u>${tierName(t.kind, t.path)}</u>`; }
+  record(e: SimEvent): void {
+    switch (e.type) {
+      case 'place': this.log(`${this.name(e.tower)} online at ${String.fromCharCode(65 + e.tower.cx)}${e.tower.cy + 1}`); break;
+      case 'upgrade': this.log(`Upgraded to ${this.name(e.tower)}`); break;
+      case 'waveStart': this.log(`Wave ${e.wave + 1} inbound`); break;
+      case 'waveClear': this.flushPurged(); this.log(`Wave ${e.wave + 1} cleared, +${e.bonus} bits`); break;
+      case 'kill': this.purged.n++; this.purged.at = this.sim.time; if (e.m.kind === 'trojan') this.log('<b>Trojan</b> cracked, payload loose'); break;
+      case 'expose': this.log(e.by ? `${this.name(e.by)} exposed a <b>Trojan</b>` : '<b>Trojan</b> activated on the route'); break;
+      case 'leak': this.log(`<b>${MALWARE[e.m.kind].name}</b> reached the Core${e.stole ? `, ${e.stole} bits stolen` : ''}`); break;
+      case 'timeout': this.log('A packet timed out, its bits are lost'); break;
+      case 'repair': this.log(`Core repaired, +${e.amount} integrity`); break;
+    }
+  }
+  private flushPurged(): void { if (this.purged.n) this.log(`${this.purged.n} hostiles purged`); this.purged.n = 0; }
+
+  /* --------------------------------------------------------------- update */
 
   update(sim: Sim, dt: number): void {
-    // Bits roll toward the real value instead of jumping.
-    this.targetBits = sim.bits;
-    if (this.shownBits !== this.targetBits) {
-      const d = this.targetBits - this.shownBits;
-      const stepv = Math.sign(d) * Math.max(1, Math.abs(d) * Math.min(1, dt * 12));
-      this.shownBits = Math.abs(stepv) >= Math.abs(d) ? this.targetBits : Math.round(this.shownBits + stepv);
-      this.bitsVal.textContent = String(this.shownBits);
-      if (d < 0) this.bitsBox.classList.add('spend');
-    } else this.bitsBox.classList.remove('spend');
-
-    if (sim.integrity !== this.lastInteg) {
-      if (this.lastInteg > sim.integrity) {
-        this.integBox.classList.remove('hit');
-        void this.integBox.offsetWidth;
-        this.integBox.classList.add('hit');
-      }
-      this.lastInteg = sim.integrity;
-      this.integVal.textContent = String(sim.integrity);
+    if (this.shown !== sim.bits) { // bits roll toward the real value instead of jumping
+      const d = sim.bits - this.shown, q = Math.sign(d) * Math.max(1, Math.abs(d) * Math.min(1, dt * 12));
+      this.shown = Math.abs(q) >= Math.abs(d) ? sim.bits : Math.round(this.shown + q);
+      this.bitsVal.textContent = String(this.shown);
+    }
+    const L = this.last;
+    if (sim.integrity !== L.integ) {
+      if (L.integ > sim.integrity) this.pulse(this.integBox, 'hit');
+      L.integ = sim.integrity;
       const f = sim.integrity / sim.maxIntegrity;
-      this.integBar.style.width = `${f * 100}%`;
-      this.integBox.classList.toggle('low', f <= 0.35);
+      this.integVal.innerHTML = `${sim.integrity}<small>/${sim.maxIntegrity}</small>`;
+      this.integBar.style.width = `${f * 100}%`; this.console.classList.toggle('low', f <= 0.35);
     }
-
+    const rp = sim.canRepair() ? `${sim.repairCost()}|${sim.repairCost() > sim.bits}` : '';
+    if (rp !== L.repair) { L.repair = rp; this.repairBtn.classList.toggle('hidden', !rp); this.repairCost.textContent = String(sim.repairCost()); this.repairBtn.classList.toggle('poor', sim.repairCost() > sim.bits); }
     for (const [kind, el] of this.cards) el.classList.toggle('poor', TOWERS[kind].cost > sim.bits);
+    const lk = `${sim.delivered}|${sim.timedOut}`;
+    if (lk !== L.link) { L.link = lk; this.link.innerHTML = `<span class="lbl">Packets</span><b>${sim.delivered}</b>${sim.timedOut ? `<i>${sim.timedOut} lost</i>` : ''}`; }
+    if (this.chipsFor !== sim.waveIndex) this.preview(sim);
 
-    if (this.chipsFor !== sim.waveIndex) this.renderPreview(sim);
-
-    let state: string;
-    if (sim.result) state = 'done';
-    else if (sim.canStartWave()) state = sim.buildPhase ? 'start' : `early${sim.earlyBonus()}`;
-    else if (sim.waveIndex < sim.waveCount) state = 'incoming';
-    else state = 'final';
-    if (state !== this.lastState) {
-      this.lastState = state;
-      this.go.className = 'go';
-      this.go.disabled = false;
-      if (state === 'start') {
-        this.go.classList.add('ready');
-        this.goText.textContent = sim.waveIndex === 0 ? 'Start' : `Wave ${sim.waveIndex + 1}`;
-        this.goSub.textContent = isTouch() ? '' : 'Space';
-      } else if (state.startsWith('early')) {
-        this.go.classList.add('early');
-        this.goText.textContent = 'Call early';
-        this.goSub.textContent = `+${sim.earlyBonus()} bits`;
-      } else if (state === 'incoming') {
-        this.go.disabled = true;
-        this.go.classList.add('busy');
-        this.goText.textContent = 'Incoming';
-        this.goSub.textContent = '';
-      } else {
-        this.go.disabled = true;
-        this.goText.textContent = state === 'final' ? 'Final wave' : '—';
-        this.goSub.textContent = '';
-      }
+    const st = sim.result ? 'done' : sim.canStartWave() ? (sim.buildPhase ? `start${sim.waveIndex}` : `early${sim.earlyBonus()}`) : sim.waveIndex < sim.waveCount ? 'incoming' : 'final';
+    if (st !== L.state) {
+      L.state = st; const g = this.go; g.className = 'btn go'; g.disabled = false; this.goS.textContent = '';
+      if (st.startsWith('start')) { g.classList.add('primary'); this.goT.textContent = `Start wave ${sim.waveIndex + 1}`; if (!isTouch()) this.goS.textContent = 'Space'; }
+      else if (st.startsWith('early')) { g.classList.add('primary'); this.goT.textContent = 'Call next early'; this.goS.textContent = `+${sim.earlyBonus()}`; }
+      else { g.disabled = true; this.goT.textContent = st === 'incoming' ? 'Traffic inbound' : st === 'final' ? 'Final wave' : 'Session closed'; }
     }
-    if (state === 'incoming') this.goFill.style.width = `${(1 - sim.spawnProgress()) * 100}%`;
-    else this.goFill.style.width = '0%';
+    this.goF.style.width = st === 'incoming' ? `${(1 - sim.spawnProgress()) * 100}%` : '0%';
   }
 
-  private renderPreview(sim: Sim): void {
+  private preview(sim: Sim): void {
     this.chipsFor = sim.waveIndex;
-    this.chips.innerHTML = '';
-    if (sim.waveIndex >= sim.waveCount) {
-      this.waveLabel.textContent = `Wave ${sim.waveCount}/${sim.waveCount}`;
-      this.chips.append(h('span', { class: 'hold' }, 'Hold the line'));
-      return;
-    }
-    this.waveLabel.innerHTML = '';
-    this.waveLabel.append('Next ', h('b', {}, `${sim.waveIndex + 1}`), `/${sim.waveCount}`);
-    const counts = new Map<MalwareKind, number>();
-    for (const g of sim.level.waves[sim.waveIndex].groups) counts.set(g.type, (counts.get(g.type) ?? 0) + g.count);
-    for (const [kind, n] of counts) {
-      const isNew = this.isNew(sim, kind);
-      const chip = h('button', { class: `chip${isNew ? ' new' : ''}`, title: MALWARE[kind].name, onclick: () => this.showBrief(kind, false) },
-        iconCanvas(kind, 18), `×${n}`, isNew ? h('span', { class: 'new-tag' }, 'NEW') : null);
-      this.chips.append(chip);
-    }
+    this.wave.innerHTML = `<span class="lbl">Wave</span><b>${sim.waveIndex}</b><em>/${sim.waveCount}</em>`;
+    this.next.innerHTML = '';
+    if (sim.waveIndex >= sim.waveCount) { this.next.append(h('span', { class: 'lbl' }, 'Hold the line')); return; }
+    const w = sim.level.waves[sim.waveIndex], n = new Map<MalwareKind, number>();
+    for (const g of w.groups) n.set(g.type, (n.get(g.type) ?? 0) + g.count);
+    this.next.append(h('span', { class: 'lbl' }, 'Next'));
+    for (const [k, c] of n) this.next.append(this.chip(k, c, this.isNew(sim, k)));
+    if (w.friendly) this.next.append(this.chip('packet', w.friendly, false));
   }
-
-  /** First wave this kind appears in on this map. */
-  private isNew(sim: Sim, kind: MalwareKind): boolean {
-    for (let w = 0; w < sim.waveIndex; w++) if (sim.level.waves[w].groups.some((g) => g.type === kind)) return false;
-    return true;
+  private chip(k: MalwareKind, n: number, fresh: boolean): HTMLElement {
+    return h('button', { class: `chip raised${k === 'packet' ? ' ours' : ''}${fresh ? ' new' : ''}`, title: MALWARE[k].name, onclick: () => this.showBrief(k, false) }, img(this.hooks.icon(k), 22), String(n), fresh ? h('i', {}, 'New') : null);
   }
-
+  private isNew(sim: Sim, kind: MalwareKind): boolean { for (let w = 0; w < sim.waveIndex; w++) if (sim.level.waves[w].groups.some((g) => g.type === kind)) return false; return true; }
   /** Kinds in the next wave that haven't appeared earlier on this map. */
-  newThreats(sim: Sim): MalwareKind[] {
-    if (sim.waveIndex >= sim.waveCount) return [];
-    const kinds = [...new Set(sim.level.waves[sim.waveIndex].groups.map((g) => g.type))];
-    return kinds.filter((k) => this.isNew(sim, k));
-  }
+  newThreats(sim: Sim): MalwareKind[] { return sim.waveIndex >= sim.waveCount ? [] : [...new Set(sim.level.waves[sim.waveIndex].groups.map((g) => g.type))].filter((k) => this.isNew(sim, k)); }
 
-  showBrief(kind: MalwareKind, auto: boolean): void {
-    const d = MALWARE[kind];
-    this.briefEl.innerHTML = '';
-    this.briefEl.append(
-      iconCanvas(kind, 40),
-      h('div', { class: 'b-body' },
-        h('div', { class: 'b-tag' }, auto ? 'New threat' : 'Threat intel'),
-        h('div', { class: 'b-name' }, d.name),
-        h('div', { class: 'b-text' }, d.blurb),
-        h('div', { class: 'b-counter' }, COUNTER[kind]),
-      ),
-      h('button', { class: 'b-x', 'aria-label': 'Dismiss', onclick: () => this.hideBrief() }, '×'),
-    );
-    this.briefEl.classList.remove('hidden');
-    this.briefEl.classList.remove('in');
-    void this.briefEl.offsetWidth;
-    this.briefEl.classList.add('in');
-    clearTimeout(this.briefTimer);
-    this.briefTimer = window.setTimeout(() => this.hideBrief(), 9000);
-  }
+  /* ------------------------------------------------------------- messages */
+
   private briefTimer = 0;
-
+  showBrief(kind: MalwareKind, auto: boolean): void {
+    const d = MALWARE[kind], ours = kind === 'packet';
+    this.briefEl.replaceChildren(img(this.hooks.icon(kind), 56), h('div', { class: 'b-body' }, h('span', { class: `lbl${ours ? '' : ' hot'}` }, ours ? 'Your traffic' : auto ? 'New threat' : 'Threat intel'), h('b', {}, d.name), h('p', {}, d.blurb), h('p', { class: 'ans' }, COUNTER[kind])), h('button', { class: 'x', 'aria-label': 'Dismiss', onclick: () => this.hideBrief() }, '×'));
+    this.briefEl.className = 'brief raised'; void this.briefEl.offsetWidth; this.briefEl.classList.add('in');
+    clearTimeout(this.briefTimer); this.briefTimer = window.setTimeout(() => this.hideBrief(), 10000);
+  }
   hideBrief(): void { this.briefEl.classList.add('hidden'); }
-
-  banner(title: string, sub: string, tone: 'wave' | 'clear' | 'final' | 'bad' = 'wave'): void {
-    const el = h('div', { class: `bn ${tone}` }, h('div', { class: 'bn-t' }, title), sub ? h('div', { class: 'bn-s' }, sub) : null);
-    this.bannerEl.innerHTML = '';
-    this.bannerEl.append(el);
-  }
-
-  /** Points a hint at an element. Pass null to hide. */
-  coach(text: string | null, target?: HTMLElement, side: 'left' | 'up' = 'left'): void {
+  banner(title: string, sub: string, tone: 'wave' | 'clear' | 'bad' | 'tip' = 'wave'): void { this.bannerEl.replaceChildren(h('div', { class: `bn raised ${tone}` }, h('b', {}, title), sub ? h('span', {}, sub) : null)); }
+  /** Points a hint at an element. Null hides it. */
+  coach(text: string | null, target?: HTMLElement): void {
     if (!text || !target) { this.coachEl.classList.add('hidden'); return; }
-    const r = target.getBoundingClientRect();
-    this.coachEl.className = `coach ${side}`;
-    this.coachEl.textContent = text;
-    if (side === 'left') {
-      this.coachEl.style.left = '';
-      this.coachEl.style.right = `${window.innerWidth - r.left + 12}px`;
-      this.coachEl.style.top = `${r.top + r.height / 2}px`;
-    }
+    const r = target.getBoundingClientRect(); this.coachEl.className = 'coach raised'; this.coachEl.textContent = text;
+    this.coachEl.style.right = `${window.innerWidth - r.left + 12}px`; this.coachEl.style.top = `${r.top + r.height / 2}px`;
   }
-
   get goButton(): HTMLElement { return this.go; }
-
-  dispose(): void { this.root.innerHTML = ''; }
+  dispose(): void { clearTimeout(this.briefTimer); document.body.classList.remove('frozen'); this.root.innerHTML = ''; }
 }

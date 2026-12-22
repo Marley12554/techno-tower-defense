@@ -53,7 +53,8 @@ const CSS = `
 .cmp.in .cmp-flashwhite { animation: cmpFlash 0.7s forwards; }
 @keyframes cmpFade { to { opacity: 1; } }
 @keyframes cmpSlam { 0% { opacity: 0; transform: scale(1.8); filter: blur(10px); } 60% { opacity: 1; transform: scale(0.96); filter: blur(0); } 100% { opacity: 1; transform: scale(1); } }
-@keyframes cmpFlash { 0% { opacity: 0; } 8% { opacity: 0.9; } 12% { opacity: 0.1; } 18% { opacity: 0.7; } 30% { opacity: 0; } 100% { opacity: 0; } }
+/* one swell of light, never a double flash (photosensitivity) */
+@keyframes cmpFlash { 0% { opacity: 0; } 12% { opacity: 0.8; } 100% { opacity: 0; } }
 @keyframes cmpBlink { 50% { opacity: 0; } }
 @keyframes cmpTick { to { transform: translateX(-100%); } }
 @keyframes cmpSliceA { 0%, 70%, 100% { clip-path: inset(0 0 55% 0); transform: translate(-0.04em, 0); } 72% { clip-path: inset(20% 0 50% 0); transform: translate(-0.14em, 0.02em); } 78% { clip-path: inset(62% 0 8% 0); transform: translate(0.1em, 0); } 84% { clip-path: inset(5% 0 80% 0); transform: translate(-0.08em, 0); } }

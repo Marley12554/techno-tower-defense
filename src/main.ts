@@ -11,6 +11,6 @@ const hud = document.getElementById('hud') as HTMLElement;
 let started = false;
 const start = () => { if (!started) { started = true; new App(canvas, ui, hud); } };
 if (document.fonts?.load) {
-  Promise.all([document.fonts.load('700 16px "Chakra Petch"'), document.fonts.load('700 16px "JetBrains Mono"')]).then(start, start);
+  Promise.all([document.fonts.load('600 16px "IBM Plex Sans Condensed"'), document.fonts.load('600 16px "IBM Plex Mono"')]).then(start, start);
   setTimeout(start, 1500);
 } else start();

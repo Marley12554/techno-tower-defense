@@ -109,7 +109,8 @@ function pitched(o: THREE.Vector3, p: number, x: number, y: number, z: number): 
   return new THREE.Vector3(o.x + x, o.y + y * c - z * s, o.z + y * s + z * c);
 }
 
-abstract class Blockout extends Tower3D {
+export abstract class Blockout extends Tower3D {
+  protected override stepped(): void { if (this.drive) this.drive.fired = false; }
   protected cell: Tesseract;
   protected inlay: THREE.MeshStandardMaterial;
   protected emit: THREE.MeshStandardMaterial;

@@ -31,17 +31,24 @@ export class Sound {
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   }
 
-  play(name: string, vol = 1): void {
+  /** `pan` -1 to 1 across the board, `rate` shifts the pitch. */
+  play(name: string, o: { pan?: number; rate?: number; vol?: number } = {}): void {
     if (!this.enabled || !this.ctx || !this.out) return;
     const spec = SOUNDS[name];
     if (!spec) return;
     const now = this.ctx.currentTime;
     if (now - (this.last.get(name) ?? -1) < spec.gap) return;
     this.last.set(name, now);
-    spec.fn(this.ctx, this.out, now + 0.005, vol);
+    let out: AudioNode = this.out;
+    if (o.pan && this.ctx.createStereoPanner) { const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, o.pan)); p.connect(this.out); out = p; setTimeout(() => p.disconnect(), 2500); }
+    RATE = o.rate ?? 1;
+    spec.fn(this.ctx, out, now + 0.005, o.vol ?? 1);
+    RATE = 1;
   }
 }
 
+/** Pitch multiplier for the sound being built. */
+let RATE = 1;
 let shared: Sound | null = null;
 export function getSound(): Sound {
   if (!shared) shared = new Sound();
@@ -52,8 +59,8 @@ function tone(a: AudioContext, out: AudioNode, t: number, type: OscillatorType, 
   const o = a.createOscillator();
   const g = a.createGain();
   o.type = type;
-  o.frequency.setValueAtTime(f0, t);
-  o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  o.frequency.setValueAtTime(f0 * RATE, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20, f1 * RATE), t + dur);
   g.gain.setValueAtTime(0.0001, t);
   g.gain.exponentialRampToValueAtTime(vol, t + attack);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -69,8 +76,8 @@ function noise(a: AudioContext, out: AudioNode, t: number, dur: number, vol: num
   s.buffer = buf;
   const f = a.createBiquadFilter();
   f.type = type;
-  f.frequency.setValueAtTime(freq, t);
-  if (f1) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  f.frequency.setValueAtTime(freq * RATE, t);
+  if (f1) f.frequency.exponentialRampToValueAtTime(f1 * RATE, t + dur);
   f.Q.value = q;
   const g = a.createGain();
   g.gain.setValueAtTime(vol, t);
@@ -115,9 +122,19 @@ const SOUNDS: Record<string, Spec> = {
   reroute: { gap: 0.2, fn: (a, o, t) => { tone(a, o, t, 'sawtooth', 220, 440, 0.22, 0.035); noise(a, o, t, 0.25, 0.04, 1200, 4, 'bandpass', 3000); } },
   coin: { gap: 0.035, fn: (a, o, t) => tone(a, o, t, 'sine', r(1900, 2300), 2600, 0.05, 0.035) },
   // Combat
-  zap: { gap: 0.045, fn: (a, o, t) => tone(a, o, t, 'square', r(1500, 1800), 600, 0.04, 0.025) },
+  read: { gap: 0.06, fn: (a, o, t) => { tone(a, o, t, 'sine', r(1700, 2100), 1300, 0.035, 0.022); tone(a, o, t + 0.012, 'square', r(2600, 3200), 2400, 0.012, 0.006); } },
   thump: { gap: 0.1, fn: (a, o, t) => { tone(a, o, t, 'sine', 160, 60, 0.18, 0.28); noise(a, o, t, 0.1, 0.12, 600, 1); } },
   boom: { gap: 0.07, fn: (a, o, t) => { noise(a, o, t, 0.4, 0.32, 900, 0.8, 'lowpass', 150); tone(a, o, t, 'sine', 110, 40, 0.3, 0.25); } },
+  // the cell: walls clap shut, it draws in, then it goes off
+  seal: { gap: 0.06, fn: (a, o, t) => { noise(a, o, t, 0.05, 0.2, 3200, 2.5); tone(a, o, t, 'triangle', 520, 1500, 0.14, 0.07); noise(a, o, t + 0.17, 0.45, 0.4, 1000, 0.8, 'lowpass', 120); tone(a, o, t + 0.17, 'sine', 120, 38, 0.36, 0.34); } },
+  sealSmall: { gap: 0.05, fn: (a, o, t) => { noise(a, o, t, 0.03, 0.1, 3800, 3); noise(a, o, t + 0.1, 0.18, 0.2, 1300, 0.9, 'lowpass', 220); tone(a, o, t + 0.1, 'sine', r(170, 210), 60, 0.16, 0.14); } },
+  // the railgun: the barrel's whole charge leaving at once
+  rail: { gap: 0.08, fn: (a, o, t) => { noise(a, o, t, 0.07, 0.6, 5200, 0.7, 'bandpass', 1400); tone(a, o, t, 'sawtooth', 1900, 90, 0.2, 0.16); tone(a, o, t, 'sine', 150, 32, 0.55, 0.5); noise(a, o, t + 0.03, 0.8, 0.26, 1600, 0.6, 'lowpass', 90); } },
+  rupture: { gap: 0.1, fn: (a, o, t) => { noise(a, o, t, 0.12, 0.35, 4200, 1.6); for (let k = 0; k < 4; k++) noise(a, o, t + 0.03 * k, 0.05, 0.16, r(2400, 6000), 5); noise(a, o, t + 0.05, 0.9, 0.42, 900, 0.7, 'lowpass', 70); tone(a, o, t + 0.05, 'sine', 95, 28, 0.7, 0.45); } },
+  expose: { gap: 0.12, fn: (a, o, t) => { [880, 660, 990].forEach((f, k) => tone(a, o, t + k * 0.05, 'square', f, f, 0.05, 0.04)); noise(a, o, t, 0.2, 0.12, 2800, 1.5, 'bandpass', 700); } },
+  deliver: { gap: 0.1, fn: (a, o, t) => { tone(a, o, t, 'sine', 784, 784, 0.16, 0.08); tone(a, o, t + 0.07, 'sine', 1175, 1175, 0.22, 0.07); } },
+  timeout: { gap: 0.2, fn: (a, o, t) => tone(a, o, t, 'triangle', 420, 210, 0.3, 0.08) },
+  link: { gap: 0.3, fn: (a, o, t) => { [330, 440, 660, 880].forEach((f, k) => tone(a, o, t + k * 0.22, 'triangle', f, f, 0.12, 0.05)); noise(a, o, t, 1.1, 0.035, 700, 2, 'bandpass', 4200); } },
   pop: { gap: 0.04, fn: (a, o, t) => noise(a, o, t, 0.08, 0.12, 1800, 1.5) },
   kill: { gap: 0.04, fn: (a, o, t) => { tone(a, o, t, 'square', r(700, 1100), 120, 0.08, 0.05); noise(a, o, t, 0.05, 0.06, 4000, 3); } },
   crack: { gap: 0.1, fn: (a, o, t) => { noise(a, o, t, 0.3, 0.3, 2500, 0.8, 'bandpass', 400); tone(a, o, t, 'sawtooth', 300, 60, 0.3, 0.12); } },

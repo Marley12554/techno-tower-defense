@@ -3,8 +3,8 @@ import type { Sim } from '../game/sim';
 import { LEVELS } from '../game/levels';
 import { MALWARE } from '../game/data';
 import type { LevelData, MalwareKind } from '../game/types';
-import { Renderer } from '../render/renderer';
-import { iconCanvas } from '../render/sprites';
+import { Renderer } from '../game3d/renderer';
+import { showCompromised } from './compromised';
 import { loadSave, writeSave, type SaveData } from '../meta/save';
 import { Play } from './play';
 import { getSound } from './audio';
@@ -29,6 +29,7 @@ export class App {
       if (e.matches && this.play && !this.play.paused && this.ui.classList.contains('hidden')) this.pause();
     });
     this.title();
+    this.warm();
   }
 
   private persist(): void { writeSave(this.save); }
@@ -41,12 +42,27 @@ export class App {
     document.body.classList.toggle('overlay-open', nodes.length > 0);
   }
 
-  /** Quick scanline wipe over a screen change. */
+  /** A short dip to black over a screen change. */
   private wipe(then: () => void): void {
     const w = h('div', { class: 'wipe' });
     document.body.append(w);
-    setTimeout(then, 180);
-    setTimeout(() => w.remove(), 520);
+    setTimeout(then, 190);
+    setTimeout(() => w.remove(), 480);
+  }
+
+  /** Opening a secure session: a few lines of handshake while the view pulls back from the Core. */
+  private handshake(level: LevelData): void {
+    const line = (k: string, v: string, i: number) => h('div', { style: `animation-delay:${0.08 + i * 0.2}s` }, h('span', {}, k), h('i'), h('b', {}, v));
+    const el = h('div', { class: 'shake' }, h('div', { class: 'sh-box' }, h('em', {}, `SECURE SESSION · SECTOR ${level.sector}`), line('Host', 'DC-01', 0), line('Key exchange', 'verified', 1), line('Route map', 'synced', 2), line('Defense grid', 'yours', 3), h('div', { class: 'sh-bar' }, h('i'))));
+    document.body.append(el);
+    getSound().play('link');
+    setTimeout(() => el.remove(), 1700);
+  }
+
+  /** Works out the tower models one at a time while a menu is up, so the first placement doesn't hitch. */
+  private warm(): void {
+    const next = () => { if (this.renderer.warm()) setTimeout(next, 60); };
+    setTimeout(next, 500);
   }
 
   private stopPlay(): void {
@@ -114,7 +130,7 @@ export class App {
     const kinds = [...new Set(level.waves.flatMap((w) => w.groups.map((g) => g.type)))] as MalwareKind[];
     const best = this.save.stars[level.id] ?? 0;
     this.show(h('div', { class: 'screen overlay' },
-      h('div', { class: 'card brief-card' },
+      h('div', { class: 'panel-card brief-card' },
         h('div', { class: 'col' },
           h('div', { class: 'eyebrow' }, `Sector ${level.sector}`),
           h('h2', {}, level.name),
@@ -123,19 +139,20 @@ export class App {
             h('span', {}, h('b', {}, String(level.integrity)), ' integrity'),
             h('span', {}, h('b', {}, String(level.startBits)), ' bits')),
           h('div', { class: 'eyebrow' }, 'Known threats'),
-          h('div', { class: 'threats' }, ...kinds.map((k) => h('div', { class: 'threat' }, iconCanvas(k, 26), h('span', {}, MALWARE[k].name)))),
+          h('div', { class: 'threats' }, ...kinds.map((k) => h('div', { class: 'threat' }, h('img', { src: this.renderer.icon(k), width: 30, height: 30, alt: '' }), h('span', {}, MALWARE[k].name)))),
           h('div', { class: 'best' }, 'Best ', stars(best)),
         ),
         h('div', { class: 'col' },
           h('div', { class: 'eyebrow' }, 'Briefing'),
           h('ul', { class: 'howto' },
-            h('li', {}, 'Drag defenses onto the grid. Malware paths around them, so walls make the route longer.'),
+            h('li', {}, 'Drag defenses onto the grid. Traffic paths around them, so walls make the route longer.'),
             h('li', {}, "You can't seal the route completely. A blocked spot shows red."),
+            h('li', {}, 'Ice-blue packets are yours: they pay bits when they reach the Core in time. Slow them too much and they time out.'),
             h('li', {}, 'Tap a defense to upgrade, retarget or sell it. Selling is a full refund until the next wave.'),
           ),
           h('div', { class: 'row end' },
             this.btn('Back', 'ghost', () => this.wipe(() => this.title())),
-            this.btn('Deploy', 'primary', () => this.wipe(() => this.start(level)))),
+            this.btn('Connect', 'primary', () => this.start(level))),
         ),
       ),
     ));
@@ -146,6 +163,7 @@ export class App {
   private start(level: LevelData): void {
     this.stopPlay();
     this.show();
+    this.handshake(level);
     this.play = new Play(this.renderer, this.hud, level, {
       onEnd: (sim) => this.results(sim),
       onPause: () => this.pause(),
@@ -158,11 +176,11 @@ export class App {
     if (!p) return;
     p.setPaused(true);
     this.show(h('div', { class: 'screen overlay' },
-      h('div', { class: 'card narrow' },
+      h('div', { class: 'panel-card narrow' },
         h('div', { class: 'eyebrow' }, `Sector ${this.level.sector} · wave ${p.sim.waveIndex}/${p.sim.waveCount}`),
         h('h2', {}, 'Paused'),
         this.btn('Resume', 'primary', () => { this.show(); p.setPaused(false); }),
-        this.btn('Restart', 'ghost', () => this.wipe(() => this.start(this.level))),
+        this.btn('Restart', 'ghost', () => this.start(this.level)),
         this.soundToggle(),
         this.btn('Quit to menu', 'ghost', () => this.wipe(() => this.title())),
       ),
@@ -171,24 +189,30 @@ export class App {
 
   private results(sim: Sim): void {
     const win = sim.result === 'win';
+    if (!win) {
+      const k = sim.lastLeak, vector = k ? `WAN-${k.port + 1} · ${MALWARE[k.kind].name.toUpperCase()}` : 'UNKNOWN';
+      document.body.classList.add('overlay-open');
+      showCompromised({ waves: Math.max(0, sim.waveIndex - 1), of: sim.waveCount, vector, kills: sim.kills, earned: sim.earned, onRetry: () => this.start(this.level), onMenu: () => this.title() });
+      return;
+    }
     const n = sim.stars();
     if (win && n > (this.save.stars[sim.level.id] ?? 0)) { this.save.stars[sim.level.id] = n; this.persist(); }
     const stat = (k: string, v: string) => h('div', { class: 'stat-cell' }, h('b', {}, v), h('span', {}, k));
-    this.show(h('div', { class: `screen overlay result ${win ? 'win' : 'lose'}` },
-      h('div', { class: 'card narrow' },
+    this.show(h('div', { class: 'screen overlay result win' },
+      h('div', { class: 'panel-card narrow' },
         h('div', { class: 'eyebrow' }, `Sector ${sim.level.sector} · ${sim.level.name}`),
-        h('h2', { class: 'big-title' }, win ? 'Core secured' : 'Core breached'),
-        win ? stars(n) : h('div', { class: 'reached' }, `Held until wave ${sim.waveIndex} of ${sim.waveCount}`),
+        h('h2', { class: 'big-title' }, 'Core secured'),
+        stars(n),
         h('div', { class: 'stat-grid' },
           stat('integrity', `${sim.integrity}/${sim.maxIntegrity}`),
           stat('malware purged', String(sim.kills)),
-          stat('leaked', String(sim.leaked)),
+          stat('packets delivered', `${sim.delivered}/${sim.delivered + sim.timedOut}`),
           stat('bits earned', String(sim.earned)),
         ),
-        win && n < 3 ? h('div', { class: 'hint' }, `Finish with ${sim.level.stars[0]} integrity for 3 stars.`) : null,
+        n < 3 ? h('div', { class: 'hint' }, `Finish with ${sim.level.stars[0]} integrity for 3 stars.`) : null,
         h('div', { class: 'row' },
           this.btn('Menu', 'ghost', () => this.wipe(() => this.title())),
-          this.btn(win ? 'Play again' : 'Retry', 'primary', () => this.wipe(() => this.start(this.level)))),
+          this.btn('Play again', 'primary', () => this.start(this.level))),
       ),
     ));
   }

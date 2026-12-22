@@ -13,7 +13,7 @@ export interface FireEvent {
 
 export const tmp = new THREE.Vector3();
 
-export function wrap(a: number): number { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
+export function wrap(a: number): number { return a - Math.PI * 2 * Math.round(a / (Math.PI * 2)); }
 /** Turns `cur` toward `want` at up to `rate` rad/s. */
 export function turn(cur: number, want: number, rate: number, dt: number): number {
   const d = wrap(want - cur);
@@ -52,6 +52,14 @@ export abstract class Tower3D {
 
   /** `targets`: world positions of hostiles in range and in sight, nearest first. */
   update(dt: number, t: number, targets: THREE.Vector3[]): void {
+    // the springs in the models go unstable on long steps (a slow frame at 2x speed), so long steps are split
+    const n = Math.max(1, Math.ceil(dt / 0.034 - 1e-6)), h = dt / n;
+    for (let i = 1; i <= n; i++) { this.step(h, t - dt + h * i, targets); this.stepped(); }
+  }
+  /** After each split step: one-frame inputs are spent. */
+  protected stepped(): void { /* nothing to spend */ }
+
+  private step(dt: number, t: number, targets: THREE.Vector3[]): void {
     const want = targets.length ? 1 : 0;
     this.alert += (want - this.alert) * Math.min(1, dt * (want ? 5 : 1.6));
     this.flash = Math.max(0, this.flash - dt * 6);

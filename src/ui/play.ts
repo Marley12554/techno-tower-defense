@@ -1,12 +1,13 @@
-/** One map being played: fixed-step sim, rendering, placement input, HUD and inspector. */
+/** One map being played: fixed-step sim, rendering, placement input and the console. */
 import { Runner } from '@engine/index';
-import { DT, Sim, type Tower } from '../game/sim';
+import { DT, Sim, type Malware, type Tower } from '../game/sim';
 import { TOWERS, TOWER_ORDER } from '../game/data';
 import { Bot } from '../game/bot';
 import type { LevelData, TowerKind } from '../game/types';
-import { Renderer, type Ghost, type View } from '../render/renderer';
+import { Renderer, type Ghost, type View } from '../game3d/renderer';
+import { modelKey } from '../game3d/models';
 import { Hud } from './hud';
-import { Inspector } from './inspector';
+import { AssetPanel } from './asset';
 import { getSound } from './audio';
 import type { SaveData } from '../meta/save';
 
@@ -39,12 +40,15 @@ export class Play {
   private endAt = 0;
   private speed = 1;
   private hud: Hud | null = null;
-  private inspector: Inspector | null = null;
-  private view: View = { selected: null, preview: null, hoverTower: null, hoverCell: null, ghost: null };
+  private asset: AssetPanel | null = null;
+  /** Paused in place by the top strip's button: nothing moves, but you can still build. */
+  private frozen = false;
+  private view: View = { selected: null, preview: null, hoverTower: null, hoverCell: null, hoverPacket: null, ghost: null };
   private drag: Drag | null = null;
   private armed: TowerKind | null = null;
   private lastSnapCell = '';
   private bot: Bot | null = null;
+  private frames = 0;
   private canvasDown: { id: number; x: number; y: number; touch: boolean } | null = null;
   private disposers: (() => void)[] = [];
 
@@ -58,26 +62,34 @@ export class Play {
   ) {
     this.sim = new Sim(level, demo ? 7 : (Date.now() & 0xffff) + 1);
     this.runner = new Runner(() => this.tick(), { dt: DT, budgetMs: 12, maxStepsPerFrame: 8 });
+    renderer.wide = demo;
     renderer.resize(this.sim);
     renderer.sound = demo ? null : getSound();
     if (demo) {
       this.bot = new Bot();
     } else {
       this.hud = new Hud(root, this.sim, {
-        pause: () => this.requestPause(),
+        menu: () => this.requestPause(),
+        freeze: () => this.setFrozen(!this.frozen),
         speed: () => this.toggleSpeed(),
         startWave: () => this.startWave(),
+        repair: () => { if (this.sim.repair()) this.flush(); else getSound().play('invalid'); },
         cardDown: (k, e, el) => this.cardDown(k, e, el),
+        icon: (k) => renderer.icon(k),
+        tab: (t) => { if (t !== 'asset') this.select(null, true); getSound().play('hover'); },
       });
-      this.inspector = new Inspector(root, {
+      this.asset = new AssetPanel(this.hud.asset, {
         upgrade: (t, id) => { if (this.sim.upgrade(t, id)) this.flush(); },
         sell: (t) => { this.sim.sell(t); this.select(null); this.flush(); },
         target: (t, m) => this.sim.setTargeting(t, m),
+        unfocus: (t) => this.sim.setFocus(t, null),
         close: () => this.select(null),
-        preview: (s) => { this.view.preview = s; },
+        preview: (q) => { this.view.preview = q; },
         sound: (n) => getSound().play(n),
+        icon: (t) => renderer.icon(modelKey(t.kind, t.path)),
       });
-      renderer.fx.onToken = () => { this.hud?.bump(); getSound().play('coin'); };
+      renderer.tokens.onArrive = () => { this.hud?.bump(); getSound().play('coin'); };
+      renderer.enter();
       this.bindInput();
       this.coachStep();
     }
@@ -85,7 +97,7 @@ export class Play {
     this.raf = requestAnimationFrame(this.frame);
     if (import.meta.env.DEV && !demo) {
       // Test hook for the screenshot script: board geometry and the live sim.
-      (window as unknown as { __ttd: () => unknown }).__ttd = () => ({ ...this.renderer.L, sim: undefined });
+      (window as unknown as { __ttd: () => unknown }).__ttd = () => ({ ...this.renderer.L, play: this });
       (window as unknown as { __sim: Sim }).__sim = this.sim;
       (window as unknown as { __r: Renderer }).__r = this.renderer;
     }
@@ -116,7 +128,6 @@ export class Play {
 
   private resize(): void {
     this.renderer.resize(this.sim);
-    if (this.view.selected) this.openInspector(this.view.selected);
   }
 
   /** Touch drags hold the ghost above the finger so it stays visible. */
@@ -168,8 +179,9 @@ export class Play {
       const cell = this.renderer.cellAt(e.clientX, e.clientY);
       this.view.hoverCell = cell;
       this.view.hoverTower = cell ? this.sim.towerAtCell(cell[0], cell[1]) : null;
+      this.view.hoverPacket = this.view.selected ? this.focusable(e.clientX, e.clientY, false) : null;
       if (this.armed) this.updateGhost(e.clientX, e.clientY, this.armed);
-      this.renderer.canvas.style.cursor = this.view.hoverTower && !this.armed ? 'pointer' : 'default';
+      this.renderer.canvas.style.cursor = (this.view.hoverTower || this.view.hoverPacket) && !this.armed ? 'pointer' : 'default';
     }
   }
 
@@ -206,9 +218,19 @@ export class Play {
     if (c && c.id === e.pointerId) {
       this.canvasDown = null;
       if (Math.hypot(e.clientX - c.x, e.clientY - c.y) > TAP_SLOP * 2) return;
+      // With a tower selected, tapping a hostile makes it that tower's priority.
+      const sel = this.view.selected, m = sel ? this.focusable(e.clientX, e.clientY, c.touch) : null;
+      if (sel && m) { this.sim.setFocus(sel, sel.focus === m ? null : m); getSound().play('snap'); return; }
       // Tapping the selected tower keeps it open; tap empty board or × to close.
       this.select(this.towerNear(e.clientX, e.clientY));
     }
+  }
+
+  /** A packet near the pointer that the selected tower could be told to deal with first. */
+  private focusable(px: number, py: number, touch: boolean): Malware | null {
+    const t = this.view.selected; if (!t || !t.def.targets) return null;
+    const m = this.renderer.packetAt(px, py, touch ? 30 : 20);
+    return m && this.sim.inReach(t, m) ? m : null;
   }
 
   /** Tower under a tap, with some slack: fingers land off-center on small cells. */
@@ -299,7 +321,7 @@ export class Play {
     else if (e.key === 'Escape') {
       if (this.armed || this.view.selected) { this.disarm(); this.select(null); }
       else this.requestPause();
-    } else if (e.key === 'p' || e.key === 'P') this.requestPause();
+    } else if (e.key === 'p' || e.key === 'P') this.setFrozen(!this.frozen);
     else if (e.key === 'f' || e.key === 'F') this.toggleSpeed();
     else if ((e.key === 'Delete' || e.key === 'Backspace') && this.view.selected) {
       this.sim.sell(this.view.selected);
@@ -310,39 +332,29 @@ export class Play {
 
   /* -------------------------------------------------------------- actions */
 
-  private select(t: Tower | null): void {
+  private setFrozen(on: boolean): void { this.frozen = on; this.runner.paused = on || this.paused; this.hud?.setFrozen(on); getSound().play('click'); }
+
+  private select(t: Tower | null, keepTab = false): void {
     const prev = this.view.selected;
     this.view.selected = t;
     this.view.preview = null;
-    document.body.classList.toggle('inspecting', !!t);
     if (t) {
       this.disarm();
-      this.openInspector(t);
+      this.asset?.open(t, this.sim);
+      this.hud?.setTab('asset');
       if (t !== prev) getSound().play('open');
     } else if (prev) {
-      this.inspector?.close();
+      this.asset?.close();
+      if (!keepTab) this.hud?.setTab('deploy');
       getSound().play('close');
     }
-  }
-
-  private openInspector(t: Tower): void {
-    const L = this.renderer.L;
-    // Dock over the build panel (not needed while inspecting) so it hides as little of the
-    // board as possible. Only if the tower itself would be underneath, dock on the left.
-    const W = Math.min(250, L.w * 0.42);
-    const edge = L.safe.r + 4;
-    const [tx] = this.renderer.cellCenter(t.cx, t.cy);
-    const fitsRight = tx + L.cell * 0.7 < L.w - edge - W;
-    const top = Math.max(L.safe.t, 4) + 4;
-    const maxH = L.h - top - Math.max(L.safe.b, 4) - 4;
-    if (fitsRight) this.inspector?.open(t, this.sim, 'right', top, maxH, edge);
-    else this.inspector?.open(t, this.sim, 'left', top, maxH, Math.max(8, L.ox + 6));
   }
 
   private startWave(): void {
     if (this.ended || !this.sim.canStartWave()) return;
     getSound().unlock();
     this.sim.startWave();
+    if (this.frozen) this.setFrozen(false);
     this.flush();
   }
 
@@ -361,7 +373,7 @@ export class Play {
 
   setPaused(p: boolean): void {
     this.paused = p;
-    this.runner.paused = p;
+    this.runner.paused = p || this.frozen;
     if (!p) this.last = performance.now();
   }
 
@@ -369,7 +381,7 @@ export class Play {
   private flush(): void {
     const ev = this.sim.events;
     if (!ev.length) return;
-    this.renderer.counter = this.hud ? this.hud.counterPos() : [0, 0];
+    if (this.hud) this.renderer.tokens.to = this.hud.counterPos();
     this.renderer.consume(this.sim, ev);
     if (this.hud) this.uiEvents();
     this.sim.events = [];
@@ -378,9 +390,10 @@ export class Play {
   private uiEvents(): void {
     const hud = this.hud!;
     for (const e of this.sim.events) {
+      hud.record(e);
       if (e.type === 'waveStart') {
         const final = e.wave === this.sim.waveCount - 1;
-        hud.banner(final ? 'Final wave' : `Wave ${e.wave + 1}`, e.early ? `Called early  +${e.early} bits` : 'Incoming', final ? 'final' : 'wave');
+        hud.banner(final ? 'Final wave' : `Wave ${e.wave + 1}`, e.early ? `Called early  +${e.early} bits` : 'Incoming', final ? 'bad' : 'wave');
         getSound().play('wave');
         if (e.early) getSound().play('early');
         hud.hideBrief();
@@ -388,13 +401,13 @@ export class Play {
       } else if (e.type === 'waveClear') {
         if (e.wave < this.sim.waveCount - 1) hud.banner(`Wave ${e.wave + 1} cleared`, `+${e.bonus} bits`, 'clear');
         getSound().play('clear');
-        const [x, y] = this.renderer.cellCenter(this.sim.board.cx(this.sim.board.core[0]), this.sim.board.cy(this.sim.board.core[0]));
-        for (let k = 0; k < 6; k++) this.renderer.fx.token(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 30, this.renderer.counter[0], this.renderer.counter[1]);
+        const b = this.sim.board, [x, y] = this.renderer.cellCenter(b.coreX, b.coreY);
+        for (let k = 0; k < 6; k++) this.renderer.tokens.token(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 30);
         this.maybeBrief();
         this.coachStep();
       } else if (e.type === 'end') {
         getSound().play(e.result === 'win' ? 'win' : 'lose');
-        hud.banner(e.result === 'win' ? 'Core secured' : 'Core breached', '', e.result === 'win' ? 'clear' : 'bad');
+        if (e.result === 'win') hud.banner('Core secured', '', 'clear');
       }
     }
   }
@@ -421,7 +434,7 @@ export class Play {
     requestAnimationFrame(() => {
       if (!done('place')) {
         if (this.sim.towers.length) { mark('place'); }
-        else { hud.coach('Drag a defense onto the grid', hud.cards.get('filter')!); return; }
+        else { hud.coach('Drag a defense onto the grid', hud.cards.get('inspector')!); return; }
       }
       if (!done('start')) {
         if (this.sim.waveIndex > 0) mark('start');
@@ -429,7 +442,7 @@ export class Play {
       }
       if (!done('maze') && this.sim.buildPhase && this.sim.waveIndex >= 1) {
         mark('maze');
-        hud.banner('Tip', 'Malware paths around your defenses. Build walls to make the route longer.', 'clear');
+        hud.banner('Tip', 'Traffic paths around your defenses. Build walls to make the route longer.', 'tip');
       }
       hud.coach(null);
     });
@@ -445,11 +458,11 @@ export class Play {
   }
 
   private frame = (now: number) => {
-    this.raf = requestAnimationFrame(this.frame);
-    const dt = Math.min(0.1, (now - this.last) / 1000);
+    if (!this.stepDt) this.raf = requestAnimationFrame(this.frame);
+    const dt = this.stepDt || Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     if (!this.paused) this.runner.frame(dt);
-    if (this.hud) this.renderer.counter = this.hud.counterPos();
+    if (this.hud && this.frames++ % 30 === 0) this.renderer.tokens.to = this.hud.counterPos();
     if (this.sim.events.length) {
       this.renderer.consume(this.sim, this.sim.events);
       if (this.hud) this.uiEvents();
@@ -460,13 +473,14 @@ export class Play {
       const [cx, cy] = this.view.ghost.cell;
       this.view.ghost.check = this.sim.checkPlacement(this.view.ghost.kind, cx, cy);
     }
-    this.renderer.draw(this.sim, this.view, dt, this.paused);
-    if (!this.paused && !this.bot) this.renderer.watchPerf(dt, this.sim);
+    if (this.view.hoverPacket && !this.view.hoverPacket.alive) this.view.hoverPacket = null;
+    this.renderer.draw(this.sim, this.view, dt, this.paused || this.frozen, this.speed);
+    if (!this.paused) this.renderer.watchPerf(dt);
     this.hud?.update(this.sim, dt);
-    this.inspector?.update(this.sim, this.renderer.now);
+    this.asset?.update(this.sim, this.renderer.now);
     if (this.sim.result && !this.ended) {
       if (!this.endAt) {
-        this.endAt = now + (this.sim.result === 'win' ? 1600 : 1400);
+        this.endAt = now + (this.sim.result === 'win' ? 1600 : 1100);
         this.drag = null;
         this.view.ghost = null;
         this.disarm();
@@ -480,6 +494,10 @@ export class Play {
     if (this.bot && this.sim.result && now >= this.endAt) this.restartDemo();
   };
 
+  /** Test hook: stops the clock and runs `n` frames of `dt` seconds, so a slow renderer can film real motion. */
+  stepFrames(n: number, dt = 1 / 30): void { cancelAnimationFrame(this.raf); this.stepDt = dt; for (let i = 0; i < n; i++) { this.renderer.blind = i < n - 1; this.frame(performance.now()); } }
+  private stepDt = 0;
+
   private restartDemo(): void {
     const s = new Sim(this.sim.level, ((Math.random() * 1e6) | 0) + 1);
     (this as { sim: Sim }).sim = s;
@@ -490,12 +508,10 @@ export class Play {
 
   dispose(): void {
     cancelAnimationFrame(this.raf);
-    document.body.classList.remove('inspecting');
     for (const d of this.disposers) d();
     this.disposers = [];
     this.hud?.dispose();
-    this.inspector?.el.remove();
     if (this.hud) this.root.innerHTML = '';
-    this.renderer.fx.onToken = null;
+    this.renderer.tokens.onArrive = null;
   }
 }

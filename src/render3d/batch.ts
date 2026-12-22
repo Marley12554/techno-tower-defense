@@ -10,7 +10,8 @@ import * as THREE from 'three';
 
 type V3 = THREE.Vector3;
 
-class Layer {
+/** One draw call's worth of instances, filled from scratch each frame. */
+export class Layer {
   readonly mesh: THREE.Mesh;
   private geo: THREE.InstancedBufferGeometry;
   private attrs: THREE.InstancedBufferAttribute[] = [];
@@ -49,12 +50,16 @@ const mat = (vs: string, fs: string, extra: Partial<THREE.ShaderMaterialParamete
   new THREE.ShaderMaterial({ vertexShader: vs, fragmentShader: fs, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, ...extra });
 
 /** Ground mark shapes. */
-export const MARK = { ring: 0, disc: 1, square: 2, plate: 3, sweep: 4 } as const;
+export const MARK = { ring: 0, disc: 1, square: 2, plate: 3, band: 4, arc: 5 } as const;
 
 export class Batch {
   readonly group = new THREE.Group();
   private lines: Layer;
   private glows: Layer;
+  /** Dims flashes when many go off at once, so a busy board never strobes. */
+  gain = 1;
+  /** Ground marks are cut off outside this (min x, min z, max x, max z). */
+  readonly bounds = new THREE.Vector4(-1e3, -1e3, 1e3, 1e3);
   private marks: Layer;
   private shards: Layer;
   private panes: Layer;
@@ -92,14 +97,15 @@ export class Batch {
 
     const flat = new THREE.PlaneGeometry(1, 1); flat.rotateX(-Math.PI / 2);
     this.marks = new Layer(flat, [['iP', 3], ['iM', 4], ['iC', 4]], cap(260), mat(/* glsl */`
-      attribute vec3 iP; attribute vec4 iM; attribute vec4 iC; varying vec2 vP; varying vec4 vC; varying vec4 vM;
+      attribute vec3 iP; attribute vec4 iM; attribute vec4 iC; varying vec2 vP; varying vec4 vC; varying vec4 vM; varying vec2 vW;
       void main() {
         vP = uv * 2.0 - 1.0; vC = iC; vM = iM;                     // iM: radius, line width (share of the radius), shape, yaw
         float c = cos(iM.w), s = sin(iM.w); vec2 q = position.xz * 2.0 * iM.x; q = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
-        gl_Position = projectionMatrix * viewMatrix * vec4(iP + vec3(q.x, 0.0, q.y), 1.0);
+        vW = iP.xz + q; gl_Position = projectionMatrix * viewMatrix * vec4(iP + vec3(q.x, 0.0, q.y), 1.0);
       }`, /* glsl */`
-      varying vec2 vP; varying vec4 vC; varying vec4 vM;
+      varying vec2 vP; varying vec4 vC; varying vec4 vM; varying vec2 vW; uniform vec4 uB;
       void main() {
+        if (vW.x < uB.x || vW.y < uB.y || vW.x > uB.z || vW.y > uB.w) discard;   // ground marks stay on the ground
         float w = max(vM.y, 0.004), a = 0.0, r = length(vP), aa = fwidth(r) + 1e-4;
         if (vM.z < 0.5) { a = smoothstep(1.0, 1.0 - min(aa, w), r) * smoothstep(1.0 - w * 2.0, 1.0 - w * 0.4, r); }            // shock: sharp lead, soft tail
         else if (vM.z < 1.5) { a = (1.0 - smoothstep(0.0, 1.0, r)); a *= a; }                                               // soft disc
@@ -109,10 +115,13 @@ export class Batch {
           float corner = step(0.68, min(q.x, q.y));
           a = edge * mix(0.16, 1.0, corner);                                                                                 // square, corners lit
           if (vM.z > 2.5) a += 0.035 * (1.0 - smoothstep(0.98, 1.0, m));
-        } else { a = smoothstep(1.0, 1.0 - aa, r) * smoothstep(1.0 - w, 1.0 - w * 0.5, r); }                                 // even band
+        } else if (vM.z < 4.5) { a = smoothstep(1.0, 1.0 - aa, r) * smoothstep(1.0 - w - aa, 1.0 - w, r); }                 // even band
+        else { a = smoothstep(1.0, 1.0 - aa, r) * smoothstep(0.84 - aa, 0.84, r) * step(fract(atan(vP.x, vP.y) / 6.2832 + 0.5), vM.y); } // arc: w = how much of the circle
         if (a < 0.002) discard;
         gl_FragColor = vec4(vC.rgb * vC.a * a, 1.0);
       }`), 4);
+
+    (this.marks.mesh.material as THREE.ShaderMaterial).uniforms.uB = { value: this.bounds };
 
     const tet = new THREE.TetrahedronGeometry(1).toNonIndexed(); tet.computeVertexNormals();
     this.shards = new Layer(tet, [['iP', 3], ['iR', 4], ['iC', 4]], cap(900), mat(/* glsl */`
@@ -152,11 +161,11 @@ export class Batch {
 
   /** A beam from `a` to `b`. `soft` 0.5 = a crisp rod, 2+ = a beam that fades toward its sides. `r2`: radius at `b`. */
   line(a: V3, b: V3, r: number, c: THREE.Color, k: number, soft = 0.6, r2 = r): void { if (k > 0.003) this.lines.push(a.x, a.y, a.z, b.x, b.y, b.z, r, r2, soft, c.r, c.g, c.b, k); }
-  glow(p: V3, size: number, c: THREE.Color, k: number, w = size): void { if (k > 0.003) this.glows.push(p.x, p.y, p.z, w, size, c.r, c.g, c.b, k); }
+  glow(p: V3, size: number, c: THREE.Color, k: number, w = size): void { k *= this.gain; if (k > 0.003) this.glows.push(p.x, p.y, p.z, w, size, c.r, c.g, c.b, k); }
   mark(x: number, z: number, r: number, width: number, shape: number, c: THREE.Color, k: number, y = 0.02, yaw = 0): void { if (k > 0.003) this.marks.push(x, y, z, r, width, shape, yaw, c.r, c.g, c.b, k); }
   shard(p: V3, seed: number, angle: number, size: number, c: THREE.Color, k: number): void { if (k > 0.003) this.shards.push(p.x, p.y, p.z, seed, seed * 2.31, angle, size, c.r, c.g, c.b, k); }
   /** An energy box: six walls standing `open` off their places, tiled `tiles` across, `crack` of them missing. */
-  pane(p: V3, sx: number, sy: number, sz: number, open: number, yaw: number, c: THREE.Color, k: number, tiles = 6, crack = 0): void { if (k > 0.003) this.panes.push(p.x, p.y, p.z, sx, sy, sz, open, yaw, tiles, crack, c.r, c.g, c.b, k); }
+  pane(p: V3, sx: number, sy: number, sz: number, open: number, yaw: number, c: THREE.Color, k: number, tiles = 6, crack = 0): void { k *= this.gain; if (k > 0.003) this.panes.push(p.x, p.y, p.z, sx, sy, sz, open, yaw, tiles, crack, c.r, c.g, c.b, k); }
 
   flush(t: number): void {
     this.u.uT.value = t;

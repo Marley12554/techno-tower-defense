@@ -653,7 +653,7 @@ export class Jammer extends Tower3D {
     const R = this.ring, n = Math.min(MAX_HITS, targets.length);
     // one swell leaves every period seconds; with traffic (and Grind) they leave quicker
     R.uPhase.value += dt / this.period * (1 + 0.8 * lv) * this.sput;
-    R.uClock.value = this.clock; R.uLevel.value = lv * this.sput; R.uN.value = n;
+    R.uClock.value = this.clock; R.uLevel.value = lv * this.sput; R.uN.value = n; R.uR.value = this.range;
     for (let i = 0; i < n; i++) { // where each jammed packet is, fading in as it crosses into the range
       this.root.worldToLocal(_p.copy(targets[i]));
       const dist = Math.hypot(_p.x, _p.z);
