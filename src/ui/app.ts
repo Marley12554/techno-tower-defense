@@ -7,6 +7,7 @@ import type { LevelData, MalwareKind } from '../game/types';
 import { Renderer } from '../game3d/renderer';
 import { showCompromised } from './compromised';
 import { loadSave, writeSave, type SaveData } from '../meta/save';
+import { update } from '../meta/update';
 import { Play } from './play';
 import { getSound } from './audio';
 import { h, isTouch } from './dom';
@@ -96,6 +97,7 @@ export class App {
   /* ---------------------------------------------------------------- title */
 
   title(): void {
+    void update(); // between maps is the safe moment to pick up a new version
     this.demo();
     this.show(h('div', { class: 'screen title' },
       h('div', { class: 'logo', 'data-text': 'TECHNO' },

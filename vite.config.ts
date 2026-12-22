@@ -1,7 +1,11 @@
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
-export default defineConfig({
+/** Which build this is; the game compares it with version.json on the site to know when it's out of date. */
+const build = process.env.GITHUB_SHA?.slice(0, 10) ?? String(Date.now());
+export default defineConfig(({ command }) => ({
   base: './',
+  define: { __BUILD__: JSON.stringify(command === 'build' ? build : 'dev') },
+  plugins: [{ name: 'version', apply: 'build', generateBundle() { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build }) }); } }],
   resolve: { alias: { '@engine': fileURLToPath(new URL('./engine/src', import.meta.url)) } },
   build: {
     outDir: 'dist',
@@ -19,4 +23,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
