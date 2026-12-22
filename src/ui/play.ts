@@ -139,6 +139,7 @@ export class Play {
     this.select(null);
     this.drag = { kind, pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false, touch: e.pointerType === 'touch', fromCard: el };
     el.classList.add('press');
+    getSound().play('hover');
   }
 
   private canvasPointerDown(e: PointerEvent): void {
@@ -163,6 +164,9 @@ export class Play {
         d.moved = true;
         if (d.fromCard) {
           document.body.classList.add('dragging');
+          d.fromCard.classList.add('taken');
+          this.view.carrying = d.kind;
+          this.hud?.carry(d.kind, d.sx, d.sy);
           getSound().play('pickup');
           this.disarm();
         }
@@ -189,6 +193,7 @@ export class Play {
     const check = cell ? this.sim.checkPlacement(k, cell[0], cell[1]) : null;
     const g: Ghost = { kind: k, x, y, cell, check };
     this.view.ghost = g;
+    if (d?.fromCard && d.moved) this.hud?.carryTo(x, y, !!cell); // in hand until the board's own ghost takes over
     const key = cell ? `${cell[0]},${cell[1]}` : '';
     if (key && key !== this.lastSnapCell) getSound().play('snap');
     this.lastSnapCell = key;
@@ -198,8 +203,7 @@ export class Play {
     const d = this.drag;
     if (d && e.pointerId === d.pointerId) {
       this.drag = null;
-      d.fromCard?.classList.remove('press');
-      document.body.classList.remove('dragging');
+      this.letGo(d);
       if (d.fromCard && !d.moved) {
         // A tap on a card arms it for tap-to-place.
         if (this.armed === d.kind) this.disarm();
@@ -248,11 +252,17 @@ export class Play {
     const d = this.drag;
     if (d && e.pointerId === d.pointerId) {
       this.drag = null;
-      d.fromCard?.classList.remove('press');
-      document.body.classList.remove('dragging');
+      this.letGo(d);
       this.view.ghost = null;
     }
     if (this.canvasDown?.id === e.pointerId) this.canvasDown = null;
+  }
+
+  private letGo(d: Drag): void {
+    d.fromCard?.classList.remove('press', 'taken');
+    document.body.classList.remove('dragging');
+    this.view.carrying = null;
+    this.hud?.carry(null);
   }
 
   private drop(d: Drag, px: number, py: number): void {
@@ -477,6 +487,7 @@ export class Play {
     if (this.sim.result && !this.ended) {
       if (!this.endAt) {
         this.endAt = now + (this.sim.result === 'win' ? 1600 : 1100);
+        if (this.drag) this.letGo(this.drag);
         this.drag = null;
         this.view.ghost = null;
         this.disarm();
@@ -501,6 +512,9 @@ export class Play {
     this.endAt = 0;
     this.renderer.resize(s);
   }
+
+  /** For the pause screen: how the picture is running on this device. */
+  get running(): string { const r = this.renderer; return r.pace ? `${Math.round(1 / r.pace)} FPS · ${r.stats.ratio.toFixed(1)}x sharpness` : ''; }
 
   dispose(): void {
     cancelAnimationFrame(this.raf);

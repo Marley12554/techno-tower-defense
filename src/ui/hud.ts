@@ -97,7 +97,7 @@ export class Hud {
     this.tabs = { deploy: tab('deploy', 'Deploy'), asset: tab('asset', 'Asset'), log: tab('log', 'Log') };
     this.go = h('button', { class: 'btn go', onclick: () => hooks.startWave() }, this.goF, this.goT, this.goS);
     this.console = h('div', { class: 'console' }, head, h('div', { class: 'tabs' }, this.tabs.deploy, this.tabs.asset, this.tabs.log), deploy, this.asset, this.logEl, h('div', { class: 'launch' }, this.go), this.foot);
-    root.append(this.top, this.console, this.bannerEl, this.coachEl, this.briefEl);
+    root.append(this.top, this.console, this.bannerEl, this.coachEl, this.briefEl, this.carryEl);
     this.shown = sim.bits; this.bitsVal.textContent = String(sim.bits);
     this.setTab('deploy');
     this.log('Session open. <u>DC-01</u> is yours to defend.');
@@ -114,6 +114,18 @@ export class Hud {
   private pulse(el: HTMLElement, cls: string): void { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
   bump(): void { this.pulse(this.bitsBox, 'bump'); }
   setArmed(kind: TowerKind | null): void { for (const [k, el] of this.cards) el.classList.toggle('armed', k === kind); }
+  private carryEl = h('div', { class: 'carry' });
+  /** A picked-up defense: its picture leaves the card and follows the pointer until the board shows its own preview. */
+  carry(kind: TowerKind | null, x = 0, y = 0): void {
+    this.console.classList.toggle('lifting', !!kind);
+    if (!kind) { this.carryEl.className = 'carry'; return; }
+    const card = this.cards.get(kind)!;
+    this.carryEl.replaceChildren(card.querySelector('img')!.cloneNode() as HTMLElement);
+    this.carryEl.style.setProperty('--tc', getComputedStyle(card).getPropertyValue('--tc'));
+    this.carryEl.className = `carry on${card.classList.contains('poor') ? ' bad' : ''}`;
+    this.carryTo(x, y, false);
+  }
+  carryTo(x: number, y: number, over: boolean): void { this.carryEl.style.translate = `${x}px ${y}px`; this.carryEl.classList.toggle('over', over); }
   setSpeed(n: number): void { this.speedBtn.textContent = `${n}x`; this.speedBtn.classList.toggle('on', n > 1); }
   setFrozen(on: boolean): void { this.pauseBtn.replaceChildren(svg(on ? I.play : I.pause)); this.pauseBtn.classList.toggle('on', on); document.body.classList.toggle('frozen', on); }
 

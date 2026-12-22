@@ -28,7 +28,7 @@ const SLICES = 5;
 interface Look { layers: number; size: number; shape: number }
 /** Shape 0 octahedron, 1 dart, 2 cube. */
 const LOOK: Record<MalwareKind, Look> = {
-  worm: { layers: 2, size: 0.17, shape: 0 }, spyware: { layers: 2, size: 0.2, shape: 1 }, trojan: { layers: 4, size: 0.215, shape: 2 }, packet: { layers: 2, size: 0.135, shape: 2 },
+  worm: { layers: 2, size: 0.2, shape: 0 }, spyware: { layers: 2, size: 0.235, shape: 1 }, trojan: { layers: 4, size: 0.25, shape: 2 }, packet: { layers: 2, size: 0.16, shape: 2 },
 };
 
 /** Non-indexed geometry with a distance-to-edge attribute, so edges light up without extra lines. */

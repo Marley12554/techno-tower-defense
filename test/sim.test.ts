@@ -62,7 +62,7 @@ describe('placement', () => {
   it('rejects components, the Core, spawns and unaffordable towers', () => {
     const l = LEVELS[0];
     const s = new Sim(l);
-    expect(s.checkPlacement('inspector', 9, 2).reason).toBe('Infrastructure in the way');
+    expect(s.checkPlacement('inspector', 8, 2).reason).toBe('Infrastructure in the way');
     expect(s.checkPlacement('inspector', 5, 7).reason).toBe("That's the Core");
     expect(s.checkPlacement('inspector', 0, 4).reason).toBe('Spawn port');
     expect(s.checkPlacement('inspector', 3, 4).reason).toBe('On the route');

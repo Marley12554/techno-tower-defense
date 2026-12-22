@@ -93,9 +93,16 @@ export class Board3D {
     const top = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshStandardMaterial({ map: this.ground, metalness: 0.15, roughness: 0.62 }));
     top.rotation.x = -Math.PI / 2; top.position.set(W / 2, 0, H / 2); top.receiveShadow = true;
     this.root.add(top);
+    // the chassis under it, running out past the screen on every side: panels, fading into the dark with distance
+    const floor = document.createElement('canvas'); floor.width = floor.height = 256; const f = floor.getContext('2d')!;
+    f.fillStyle = '#1a1f26'; f.fillRect(0, 0, 256, 256); f.fillStyle = '#0b0e12'; f.fillRect(0, 0, 256, 3); f.fillRect(0, 0, 3, 256); f.fillStyle = '#29313a'; f.fillRect(3, 3, 253, 2); f.fillRect(3, 3, 2, 253);
+    f.strokeStyle = '#242c35'; f.lineWidth = 3; for (const [y, k] of [[70, 40], [92, 62], [114, 84]]) { f.beginPath(); f.moveTo(5, y); f.lineTo(120 - k, y); f.lineTo(200 - k, y + 80); f.lineTo(200 - k, 256); f.stroke(); }
+    const fm = new THREE.CanvasTexture(floor); fm.colorSpace = THREE.SRGBColorSpace; fm.wrapS = fm.wrapT = THREE.RepeatWrapping; fm.repeat.set(20, 20); fm.anisotropy = 8;
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ map: fm, color: '#8a8a8a', metalness: 0.1, roughness: 0.85 }));
+    apron.rotation.x = -Math.PI / 2; apron.position.set(W / 2, -0.42, H / 2); apron.receiveShadow = true; this.root.add(apron);
     // the slab it's machined into: a rim standing just proud of the board, and a front face
     const rim = new THREE.MeshStandardMaterial({ color: '#2e3135', metalness: 0.5, roughness: 0.4 });
-    const slab = new THREE.MeshStandardMaterial({ color: '#141618', metalness: 0.4, roughness: 0.6 });
+    const slab = new THREE.MeshStandardMaterial({ color: '#3a4149', metalness: 0.2, roughness: 0.6 });
     const add = (m: THREE.Mesh, x: number, y: number, z: number) => { at(m, x, y, z, this.root); m.castShadow = false; };
     add(box(W + 0.5, 0.36, H + 0.5, slab, 0.03), W / 2, -0.37, H / 2);
     for (const z of [-0.125, H + 0.125]) add(box(W + 0.5, 0.06, 0.25, rim, 0.02), W / 2, -0.03, z);
@@ -213,8 +220,8 @@ export class Board3D {
   /* ------------------------------------------------------------ equipment */
 
   /** Racks are scenery: matte and darker than the defenses, so towers stay the brightest things built on the board. */
-  private static readonly RACK = new THREE.MeshStandardMaterial({ color: '#2b2f34', metalness: 0.25, roughness: 0.62 });
-  private static readonly RACK_TOP = new THREE.MeshStandardMaterial({ color: '#363b41', metalness: 0.25, roughness: 0.58 });
+  private static readonly RACK = new THREE.MeshStandardMaterial({ color: '#1a1d21', metalness: 0.25, roughness: 0.62 });
+  private static readonly RACK_TOP = new THREE.MeshStandardMaterial({ color: '#202429', metalness: 0.25, roughness: 0.58 });
   private infrastructure(): void {
     const { b } = this, blocks: [number, number][] = [], caps: [number, number][] = [], infra = new THREE.Group(); this.root.add(infra);
     b.terrain.forEach((c, i) => { if (c === BLOCK) blocks.push([b.cx(i), b.cy(i)]); else if (c === CAP) caps.push([b.cx(i), b.cy(i)]); });
@@ -260,7 +267,7 @@ export class Board3D {
     at(box(0.03, 0.03, 0.62, mat, 0.006), 0.19, 0.46, 0, g);
     at(box(0.24, 0.02, 0.5, GEN.gunmetalDark, 0.006), 0, 0.53, 0, g);
     at(box(0.02, 0.4, 0.6, GEN.rubber, 0.004), -0.14, 0.02, 0, g);
-    const l = label(`WAN-${i + 1}`, 1.7, '#ff8a86', 38); at(l, cx + 0.62, 0.02, cy + (cy < this.b.rows / 2 ? -0.02 : 1.03), this.root);
+    const l = label(`WAN-${i + 1}`, 1.7, '#ff8a86', 38); at(l, cx + 0.62, 0.02, cy + (cy > 0 && cy < this.b.rows / 2 ? -0.02 : 1.03), this.root);
   }
 
   /** The Core: the server everything here protects. Integrity reads off the ring of cells round its heart. */

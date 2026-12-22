@@ -193,6 +193,7 @@ export class App {
         this.btn('Restart', 'ghost', () => this.start(this.level)),
         this.soundToggle(),
         this.btn('Quit to menu', 'ghost', () => this.wipe(() => this.title())),
+        h('small', { class: 'running' }, p.running),
       ),
     ));
   }

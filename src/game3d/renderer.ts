@@ -26,14 +26,20 @@ import { MODELS, buildModel, hologram, modelKey, prepareModel } from './models';
 import { computeLayout, type Layout } from './layout';
 
 export interface Ghost { kind: TowerKind; x: number; y: number; cell: [number, number] | null; check: PlacementCheck | null }
-export interface View { selected: Tower | null; preview: TowerStats | null; hoverTower: Tower | null; hoverCell: [number, number] | null; hoverPacket: Malware | null; ghost: Ghost | null }
+export interface View { selected: Tower | null; preview: TowerStats | null; hoverTower: Tower | null; hoverCell: [number, number] | null; hoverPacket: Malware | null; ghost: Ghost | null;
+  /** A defense is in the player's hand, over the board or not yet. */
+  carrying?: TowerKind | null }
 
 const ELEV = THREE.MathUtils.degToRad(50);
 export const COLOR: Record<TowerKind, THREE.Color> = { inspector: ROLE.dmg, jammer: JAMMER_COL, sandbox: ROLE.area };
 const ICE = ROLE.ice, HOT = ROLE.hot;
 
-/** The models are a little smaller than a tile; this makes them fill it. */
+/** The models are a little smaller than a tile; this makes them fill it. First tiers have narrower bases, so they're drawn larger. */
 const FIT = 1.17;
+const fitOf = (key: string): number => (key === 'jammer1' ? 1.28 : key.endsWith('1') && key.length > 2 ? 1.38 : FIT);
+
+/** Pixels drawn per CSS pixel: the most, and the least when frames are slow. */
+const SHARP = (): number => Math.min(2.5, devicePixelRatio || 1), BLURRY = 1.6;
 
 interface TView { t: Tower; key: string; model: Tower3D; fired: boolean; age: number; up: number; far: THREE.Vector3 | null }
 
@@ -79,7 +85,7 @@ export class Renderer {
     this.lights();
     this.sun = this.scene.getObjectByName('sun') as THREE.DirectionalLight;
     this.scene.add(this.packets.group, this.batch.group);
-    this.ratio = Math.min(2, devicePixelRatio || 1);
+    this.ratio = SHARP();
     const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(gl, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -175,7 +181,7 @@ export class Renderer {
   }
 
   /** Zooms out from the Core to the play view. */
-  enter(): void { this.intro = 1; }
+  enter(): void { this.intro = 1; this.fresh(); }
 
   /** Works out one more model's recipe; call while idle. Returns false once all are ready. */
   warm(): boolean { const k = MODELS[this.warmed]; if (!k) return false; prepareModel(k); this.warmed++; return true; }
@@ -302,7 +308,7 @@ export class Renderer {
       let ts: THREE.Vector3[] = [];
       if (tw.kind === 'sandbox') this.drive(v, dt);
       else if (tw.kind === 'inspector') ts = tw.reading.map((m) => this.at(m));
-      else { M.range = tw.stats.range / FIT; const r2 = tw.stats.range ** 2; for (const m of sim.malware) { const p = this.at(m); if ((p.x - x) ** 2 + (p.z - z) ** 2 <= r2) ts.push(p); } }
+      else { M.range = tw.stats.range / fitOf(v.key); const r2 = tw.stats.range ** 2; for (const m of sim.malware) { const p = this.at(m); if ((p.x - x) ** 2 + (p.z - z) ** 2 <= r2) ts.push(p); } }
       if (dt > 0) M.update(dt, t, ts);
       v.fired = false;
       if (tw.kind === 'sandbox' && tw.reading.length && dt > 0 && tw.volley <= 0) { // the charge gathering at the muzzle
@@ -311,7 +317,8 @@ export class Renderer {
       }
       // coming online: the machine drops in and seats itself, then a scan line climbs it
       const q = Math.min(1, v.age / 0.26), drop = (1 - q) ** 2;
-      M.root.position.y = 0.55 * drop; M.root.scale.setScalar(FIT * (0.86 + 0.14 * q) * (1 + 0.05 * v.up * v.up));
+      M.root.position.y = 0.55 * drop; M.root.scale.setScalar(fitOf(v.key) * (0.86 + 0.14 * q) * (1 + 0.05 * v.up * v.up));
+      B.mark(x, z, 0.95, 1, MARK.disc, COLOR[tw.kind], 0.34 * q, 0.012); // its light pools on the board, so it stands apart from the hardware round it
       v.up = Math.max(0, v.up - realDt * 1.8);
       const scan = v.up > 0 ? 1 - v.up : v.age < 0.75 ? v.age / 0.75 : 1;
       if (scan < 1) { boxFrame(B, _v.set(x, 0.05 + 1.05 * scan, z), 0.94, 0.012, 0.94, 0, 0.007, COLOR[tw.kind], 2.4 * (1 - scan * 0.7)); B.mark(x, z, 0.4 + 0.45 * scan, 0.07, MARK.ring, COLOR[tw.kind], 1.2 * (1 - scan) ** 1.5, 0.03); }
@@ -361,11 +368,15 @@ export class Renderer {
     } else if (view.hoverTower) B.mark(view.hoverTower.cx + 0.5, view.hoverTower.cy + 0.5, 0.53, 0.06, MARK.square, ICE, 0.6, 0.03);
     if (view.hoverPacket && sel && sel.kind !== 'jammer') this.bracket(this.at(view.hoverPacket), COLOR[sel.kind], 0.34, t);
 
+    if (view.carrying) { // the board answers: this is where it goes
+      const [W, H] = [this.L.cols, this.L.rows], c = COLOR[view.carrying], P = [[0, 0], [W, 0], [W, H], [0, H]];
+      P.forEach(([x, z], i) => { const [x2, z2] = P[(i + 1) % 4]; B.line(_v.set(x, 0.04, z), _w.set(x2, 0.04, z2), 0.022, c, 0.9, 0.6); });
+    }
     const g = view.ghost, routes = g?.check?.legal && g.check.delta !== undefined ? g.check.routes : null;
     this.board!.preview(routes ?? null, sim.routes);
     if (g?.cell) {
       let h = this.ghosts.get(g.kind);
-      if (!h) { h = hologram(modelKey(g.kind, [])); h.root.scale.setScalar(FIT); this.scene.add(h.root); this.ghosts.set(g.kind, h); }
+      if (!h) { h = hologram(modelKey(g.kind, [])); h.root.scale.setScalar(fitOf(modelKey(g.kind, []))); this.scene.add(h.root); this.ghosts.set(g.kind, h); }
       const ok = !!g.check?.ok, c = ok ? COLOR[g.kind] : HOT, x = g.cell[0] + 0.5, z = g.cell[1] + 0.5;
       h.root.visible = true; h.root.position.set(x, 0.04 + 0.015 * Math.sin(t * 5) + (g.check && !g.check.legal ? this.board!.heightAt(g.cell[0], g.cell[1]) : 0), z); h.color.copy(c);
       B.mark(x, z, 0.5, 0.07, MARK.plate, c, 1.3, 0.03);
@@ -416,14 +427,23 @@ export class Renderer {
 
   /** Test hook: run everything but the picture. */
   blind = false;
-  private slow = { n: 0, t: 0, last: 0, stuck: false };
-  /** Lowers the resolution if frames stay slow, unless that doesn't help (a 30 FPS cap, as in Low Power Mode). */
+  private slow = { dt: [] as number[], last: 0, stuck: false };
+  /** The typical frame time lately, in seconds. */
+  pace = 0;
+  /** Back to full sharpness: each map judges the phone for itself (the title's battle is heavier than a map's start). */
+  private fresh(): void { this.slow = { dt: [], last: 0, stuck: false }; if (this.ratio !== SHARP()) { this.ratio = SHARP(); this.size(); } }
+  /**
+   * Lowers the resolution if frames stay slow, unless that doesn't help (a 30 FPS cap, as in Low Power Mode).
+   * Goes by the median, so loading hitches don't count, and never below BLURRY: past that the towers lose their detail.
+   */
   watchPerf(dt: number): void {
-    const s = this.slow; if (s.stuck || document.hidden) return;
-    s.n++; s.t += dt; if (s.n < 90) return;
-    const avg = s.t / s.n; s.n = s.t = 0;
-    if (s.last && avg > s.last * 0.93) { this.ratio = Math.min(2, this.ratio / 0.8); s.stuck = true; this.size(); return; }
-    if (avg > 1 / 48 && this.ratio > 0.9) { s.last = avg; this.ratio *= 0.8; this.size(); } else s.last = 0;
+    const s = this.slow; if (document.hidden) return;
+    s.dt.push(dt); if (s.dt.length < 120) return;
+    const mid = (this.pace = s.dt.sort((a, b) => a - b)[60]); s.dt = [];
+    if (s.stuck) return;
+    if (s.last && mid > s.last * 0.93) { this.ratio = Math.min(SHARP(), this.ratio / 0.85); s.stuck = true; this.size(); return; }
+    const low = Math.min(BLURRY, SHARP());
+    if (mid > 1 / 48 && this.ratio > low) { s.last = mid; this.ratio = Math.max(low, this.ratio * 0.85); this.size(); } else s.last = 0;
   }
   get stats(): { calls: number; tris: number; ratio: number } { return { calls: this.gl.info.render.calls, tris: this.gl.info.render.triangles, ratio: this.ratio }; }
 }

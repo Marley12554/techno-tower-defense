@@ -181,3 +181,18 @@ img { -webkit-user-drag: none; pointer-events: none; }
 .title .btn.big { min-width: clamp(190px, 30vw, 300px); height: clamp(48px, 15vh, 64px); font-size: 18px; }
 .title .btn.small { position: absolute; right: calc(14px + var(--sr)); top: calc(12px + var(--st)); }
 .title .row { gap: 0; }
+
+/* picking up a defense: the card answers the touch, its picture lifts off and follows the finger */
+.card { transition: transform .1s, opacity .15s, border-color .1s; }
+.card.press { border-color: var(--tc); transform: scale(.97); background: color-mix(in srgb, var(--tc) 14%, var(--inset)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tc) 50%, transparent), 0 0 14px color-mix(in srgb, var(--tc) 25%, transparent); }
+.card.taken img { opacity: .12; }
+.lifting .card:not(.taken) { opacity: .4; }
+.carry { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; opacity: 0; }
+.carry img { display: block; width: 76px; height: 76px; margin: -44px 0 0 -38px; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--tc) 70%, transparent)) drop-shadow(0 10px 8px rgba(0, 0, 0, .6)); transition: scale .14s; }
+.carry::after { content: ''; position: absolute; left: -34px; top: -34px; width: 68px; height: 68px; border: 1px solid var(--tc); border-radius: 3px; opacity: .6; }
+.carry.on { opacity: 1; } .carry.on img { animation: lift .16s ease-out; }
+.carry.bad { --tc: var(--hot) !important; } .carry.bad img { filter: grayscale(.7) drop-shadow(0 8px 8px rgba(0, 0, 0, .6)); }
+.carry.over { opacity: 0; }
+@keyframes lift { from { scale: .5; } }
+.running { text-align: center; color: var(--mute); font-size: 10px; }
+.dragging .coach { opacity: 0; }
