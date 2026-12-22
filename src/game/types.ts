@@ -1,36 +1,51 @@
 /** Shared game types. Positions are in cell units: cell (cx, cy) spans [cx, cx+1) x [cy, cy+1). */
 
-export type TowerKind = 'filter' | 'throttle' | 'mortar';
-export type MalwareKind = 'worm' | 'spyware' | 'trojan';
+export type TowerKind = 'inspector' | 'jammer' | 'sandbox';
+/** Everything that travels the route. 'packet' is friendly: legitimate traffic, never targeted or hurt. */
+export type MalwareKind = 'worm' | 'spyware' | 'trojan' | 'packet';
 export type Targeting = 'first' | 'last' | 'strong' | 'close';
 
 export interface TowerStats {
   /** Reach in cells, measured center to center. */
   range: number;
-  /** Mortar dead zone: can't target malware closer than this. */
+  /** Sandbox dead zone: can't target malware closer than this. */
   minRange: number;
   damage: number;
-  /** Shots per second. 0 for towers that don't shoot. */
+  /** Reads or shots per second. 0 for towers that don't shoot. */
   rate: number;
-  /** Splash radius in cells. */
-  splash: number;
-  /** Fraction of speed removed inside the field (Throttle). */
+  /** Inspector: how many targets it reads at once. */
+  targets: number;
+  /** Panopticon: one fixed total rate split between everything it reads, and it sees through disguises. */
+  allSeeing: boolean;
+  /** Fraction of speed removed inside the field (Jammer). */
   slow: number;
-  /** Damage multiplier on malware slowed by this tower. 1 = none. */
+  /** Deadlock's Grind: the slow climbs toward this the longer malware stays in the field. 0 = none. */
+  grind: number;
+  /** Damage multiplier on malware inside the field. 1 = none. */
   amp: number;
-  /** Cluster bomblets released on impact. */
-  bomblets: number;
-  bombletDmg: number;
-  bombletSplash: number;
-  /** Mortar shell flight time in seconds. */
+  /** Radius of a sandbox cell, in cells. 0 for Remote, whose cell seals round one target. */
+  splash: number;
+  /** Sandbox flight time in seconds. */
   flight: number;
-  /** Filter bolt speed in cells per second. */
-  projSpeed: number;
+  /** Turret traverse, radians per second. */
+  turn: number;
+  /** Cluster: cells per salvo, landing in a line along the route. */
+  cells: number;
+  salvos: number;
+  /** Hive: cells that land on nothing stay armed over the route. */
+  mines: boolean;
+  /** Remote: locks one target and can't miss. */
+  rail: boolean;
+  /** Breach: a target that dies inside the cell ruptures it, scaled to its size. */
+  rupture: boolean;
 }
 
 export interface UpgradeDef {
   id: string;
+  /** The tier's full name, e.g. "Inspector II" or "Cluster I". */
   name: string;
+  /** Only the apex of a full lineage has a nickname, written after a middle dot. */
+  apex?: string;
   blurb: string;
   cost: number;
   /** Upgrade this one follows. null = first tier. Siblings exclude each other. */
@@ -43,6 +58,8 @@ export interface UpgradeDef {
 export interface TowerDef {
   kind: TowerKind;
   name: string;
+  /** Role · class · specialty (the card line). */
+  role: string;
   blurb: string;
   strong: string;
   weak: string;
@@ -69,6 +86,8 @@ export interface MalwareDef {
   burst: { kind: MalwareKind; count: number; hpMul: number; reward: number } | null;
   /** Body radius in cells (hit tests and drawing). */
   radius: number;
+  /** Health shown as shells: each lost share of its health strips one. */
+  layers: number;
 }
 
 export interface WaveGroup {
@@ -86,6 +105,8 @@ export interface WaveGroup {
 
 export interface WaveDef {
   groups: WaveGroup[];
+  /** Legitimate packets sharing the route during this wave. */
+  friendly?: number;
 }
 
 export interface LevelData {
@@ -93,12 +114,14 @@ export interface LevelData {
   name: string;
   sector: string;
   /**
-   * One string per row. `.` open, `#` component (blocked), `o` capacitor (blocked),
+   * One string per row. `.` open, `#` server rack (blocked), `o` switch (blocked),
    * `S` malware spawn port, `C` the Core.
    */
   grid: string[];
   startBits: number;
   integrity: number;
+  /** Friendly packets time out after this many times the empty map's travel time. */
+  latency?: number;
   /** HP growth per wave: hp * (1 + hpGrowth * waveIndex). */
   hpGrowth: number;
   waves: WaveDef[];

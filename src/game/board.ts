@@ -4,7 +4,7 @@
  * The flow field is a BFS distance (in steps) from every walkable cell to the
  * nearest Core cell, 4-connected. Malware always steps to a neighbor one step
  * closer, preferring to keep going straight, so routes come out as clean
- * L-shaped circuit traces instead of staircases.
+ * L-shaped runs instead of staircases.
  */
 
 export const OPEN = 0;
@@ -26,6 +26,9 @@ export class Board {
   readonly towerAt: Int32Array;
   readonly spawns: number[] = [];
   readonly core: number[] = [];
+  /** Center of the Core, in cell indices. */
+  readonly coreX: number;
+  readonly coreY: number;
   /** Current flow field. -1 = can't reach the Core. */
   dist: Int32Array;
   private queue: Int32Array;
@@ -53,6 +56,8 @@ export class Board {
     }
     if (!this.core.length) throw new Error('grid has no Core');
     if (!this.spawns.length) throw new Error('grid has no spawn');
+    this.coreX = this.core.reduce((a, i) => a + (i % this.cols), 0) / this.core.length;
+    this.coreY = this.core.reduce((a, i) => a + ((i / this.cols) | 0), 0) / this.core.length;
     this.computeDist(this.dist);
   }
 
@@ -99,14 +104,17 @@ export class Board {
     const d = dist[i];
     if (d <= 0) return -1;
     const x = i % this.cols, y = (i / this.cols) | 0;
-    let best = -1;
-    for (let s = -1; s < 4; s++) {
-      const k = s < 0 ? pref : s;
-      if (k < 0) continue;
+    // Straight on first. Otherwise the neighbor nearest the Core's center, so mirrored maps get mirrored routes
+    // (a fixed direction order bent both routes the same way).
+    let best = -1, score = Infinity;
+    for (let k = 0; k < 4; k++) {
       const nx = x + DX[k], ny = y + DY[k];
       if (!this.inBounds(nx, ny)) continue;
       const j = ny * this.cols + nx;
-      if (dist[j] === d - 1) { best = j; break; }
+      if (dist[j] !== d - 1) continue;
+      if (k === pref) return j;
+      const s = (nx - this.coreX) ** 2 + (ny - this.coreY) ** 2;
+      if (s < score - 1e-9) { score = s; best = j; }
     }
     return best;
   }

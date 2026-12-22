@@ -8,13 +8,14 @@ import type { Sim, Tower } from './sim';
 import { TOWERS } from './data';
 import type { TowerKind } from './types';
 
-export type BotStep = TowerKind | 'up';
+/** Build a kind, upgrade the tower doing the most work, or upgrade one of a kind. */
+export type BotStep = TowerKind | 'up' | `up:${TowerKind}`;
 
 export interface BotOptions {
   /** Buy order, repeated. */
   order: BotStep[];
-  /** Mortar fork choice. */
-  mortarBranch: 'ma1' | 'mb1';
+  /** Sandbox fork choice. */
+  branch: 'c1' | 'r1';
   /** Weight on route-length gain vs coverage. 0 = never mazes on purpose. */
   maze: number;
   /** Call waves early when nothing is affordable. */
@@ -22,8 +23,8 @@ export interface BotOptions {
 }
 
 export const DEFAULT_BOT: BotOptions = {
-  order: ['filter', 'filter', 'mortar', 'throttle', 'filter', 'up', 'mortar', 'filter', 'up', 'throttle', 'mortar', 'up', 'up'],
-  mortarBranch: 'ma1',
+  order: ['inspector', 'inspector', 'sandbox', 'jammer', 'inspector', 'up:inspector', 'sandbox', 'inspector', 'up:sandbox', 'jammer', 'up:inspector', 'sandbox', 'up:sandbox', 'inspector', 'up:jammer', 'up:sandbox', 'inspector'],
+  branch: 'c1',
   maze: 0.15,
   early: false,
 };
@@ -42,20 +43,26 @@ export class Bot {
   }
 
   private tryStep(sim: Sim, step: BotStep): boolean {
-    if (step === 'up') return this.tryUpgrade(sim);
+    if (step === 'up') return this.tryUpgrade(sim, null);
+    if (step.startsWith('up:')) return this.tryUpgrade(sim, step.slice(3) as TowerKind);
+    return this.tryBuild(sim, step as TowerKind);
+  }
+
+  private tryBuild(sim: Sim, step: TowerKind): boolean {
     if (TOWERS[step].cost > sim.bits) return false;
     const spot = this.bestSpot(sim, step);
     if (!spot) return true; // nowhere legal: skip this step
     return sim.place(step, spot[0], spot[1]) !== null;
   }
 
-  private tryUpgrade(sim: Sim): boolean {
+  private tryUpgrade(sim: Sim, kind: TowerKind | null): boolean {
     let best: Tower | null = null;
     let id = '';
     for (const t of sim.towers) {
+      if (kind && t.kind !== kind) continue;
       const ups = sim.nextUpgrades(t);
       if (!ups.length) continue;
-      const u = ups.find((x) => x.id === this.opt.mortarBranch) ?? ups.find((x) => x.id !== 'mb1' && x.id !== 'ma1') ?? ups[0];
+      const u = ups.find((x) => x.id === this.opt.branch) ?? ups.find((x) => x.id !== 'r1' && x.id !== 'c1') ?? ups[0];
       if (!best || t.dealt > best.dealt) { best = t; id = u.id; }
     }
     if (!best) return true;

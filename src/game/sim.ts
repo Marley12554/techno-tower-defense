@@ -4,13 +4,26 @@
  * between steps; the renderer reads state and drains `events`.
  */
 import { Rng } from '@engine/index';
-import { Board, CORE, SPAWN, BLOCK, CAP } from './board';
+import { Board, CORE, DX, DY, SPAWN, BLOCK, CAP } from './board';
 import { MALWARE, TOWERS, statsFor } from './data';
 import type { LevelData, MalwareDef, MalwareKind, Targeting, TowerDef, TowerKind, TowerStats } from './types';
 
 export const DT = 1 / 60;
 /** Fraction of the spend returned on sell once a wave has run since placing. */
 export const SELL_RATE = 0.7;
+/** Core integrity one repair restores, and its price (each one costs more). */
+export const REPAIR_AMOUNT = 3;
+const REPAIR_COST = 40, REPAIR_GROWTH = 1.6;
+/** A disguised Trojan activates once this much of its route is left. */
+const ACTIVATE_AT = 0.52;
+/** Seconds of an Inspector's reading it takes to see through a disguise. */
+const SCAN_TIME = 0.9;
+/** Gap between lanes on the route, in cells. */
+const LANE = 0.15;
+/** Seconds between a Cluster's salvos, and between cells landing within one (a walking barrage). */
+const SALVO_GAP = 0.65, WALK = 0.07;
+/** Hive's mines: how long they stay armed, and how many one Hive keeps out. */
+const MINE_LIFE = 6, MINE_CAP = 12;
 
 export interface Malware {
   id: number;
@@ -29,11 +42,28 @@ export interface Malware {
   maxHp: number;
   reward: number;
   wave: number;
+  /** Offset from the route's center line, signed to its left/right (cells). Friendlies and Trojans keep the center. */
+  lane: number;
   slow: number;
   amp: number;
   alive: boolean;
   flash: number;
   age: number;
+  /** Legitimate traffic: never targeted, never hurt. */
+  friendly: boolean;
+  /** A Trojan still passing for a friendly packet. */
+  disguised: boolean;
+  /** Seconds an Inspector has read it while disguised. */
+  scan: number;
+  /** Route length when it came in. */
+  start: number;
+  /** Port it came in on. */
+  port: number;
+  /** Seconds spent inside a Deadlock's field (drains outside). */
+  grind: number;
+  /** Friendlies: seconds left before the request times out, and how many it had. */
+  ttl: number;
+  ttl0: number;
 }
 
 export interface Tower {
@@ -47,9 +77,19 @@ export interface Tower {
   path: string[];
   stats: TowerStats;
   cd: number;
-  /** Aim angle in radians (Filter head, Mortar tube). */
+  /** Turret heading in radians (Sandbox line). It has to turn onto its target before it can fire. */
   angle: number;
+  /** The turret is on its target. */
+  aligned: boolean;
+  idle: number;
   targeting: Targeting;
+  /** The player told it to deal with this one first. */
+  focus: Malware | null;
+  /** What it's working on now: an Inspector's reads, a Sandbox's target. */
+  reading: Malware[];
+  /** Salvos still to fire from the current load, and the wait until the next one. */
+  volley: number;
+  volleyT: number;
   /** Bits put in so far (build + upgrades). */
   spent: number;
   /** Placed during the current build phase: sells for a full refund. */
@@ -62,17 +102,7 @@ export interface Tower {
   fired: number;
 }
 
-export interface Bolt {
-  x: number;
-  y: number;
-  target: Malware;
-  lx: number;
-  ly: number;
-  dmg: number;
-  speed: number;
-  from: Tower;
-}
-
+/** A sandbox cell in flight. */
 export interface Shell {
   x0: number;
   y0: number;
@@ -82,19 +112,37 @@ export interface Shell {
   T: number;
   dmg: number;
   splash: number;
-  bomblets: number;
-  bombletDmg: number;
-  bombletSplash: number;
   from: Tower;
+  /** Cluster cells are small; Hive's arm as mines when they land on nothing. */
   small: boolean;
+  mine: boolean;
+  /** Which of the salvo's cells this is, and how many there are. */
+  k: number;
+  n: number;
 }
+
+/** A Remote shot on its way: it seals round its target wherever that is. */
+export interface Rail { t: number; target: Malware; x: number; y: number; from: Tower }
+
+/** A Hive cell armed over the route. */
+export interface Mine { id: number; x: number; y: number; r: number; dmg: number; life: number; age: number; from: Tower }
+
+/** What sealed: a lobbed cell, a small Cluster cell, a mine, a Remote cell round one target, or Breach's rupture. */
+export type SealKind = 'cell' | 'small' | 'mine' | 'rail' | 'rupture';
 
 export type SimEvent =
   | { type: 'place'; tower: Tower }
   | { type: 'sell'; tower: Tower; refund: number }
   | { type: 'upgrade'; tower: Tower; id: string }
-  | { type: 'fire'; tower: Tower }
-  | { type: 'impact'; x: number; y: number; r: number; dmg: number; small: boolean }
+  /** `to`: where the shot is going (Sandbox line). `salvo`: 0 for the first of a load. */
+  | { type: 'fire'; tower: Tower; x: number; y: number; salvo: number }
+  | { type: 'read'; tower: Tower; m: Malware }
+  | { type: 'seal'; x: number; y: number; r: number; kind: SealKind; tower: Tower; caught: number; m: Malware | null }
+  | { type: 'mine'; mine: Mine; on: boolean }
+  | { type: 'expose'; m: Malware; by: Tower | null }
+  | { type: 'deliver'; m: Malware; bits: number }
+  | { type: 'timeout'; m: Malware }
+  | { type: 'repair'; amount: number; cost: number }
   | { type: 'hit'; m: Malware; dmg: number }
   | { type: 'kill'; m: Malware }
   | { type: 'burst'; m: Malware }
@@ -135,7 +183,8 @@ export class Sim {
   readonly maxIntegrity: number;
   readonly towers: Tower[] = [];
   malware: Malware[] = [];
-  bolts: Bolt[] = [];
+  rails: Rail[] = [];
+  mines: Mine[] = [];
   shells: Shell[] = [];
   events: SimEvent[] = [];
   /** Waves started so far. The next wave to start is waves[waveIndex]. */
@@ -151,6 +200,11 @@ export class Sim {
   leaked = 0;
   stolen = 0;
   earned = 0;
+  delivered = 0;
+  timedOut = 0;
+  repairs = 0;
+  /** What last broke through, and where it came in (the defeat screen's breach vector). */
+  lastLeak: { kind: MalwareKind; port: number } | null = null;
 
   private queue: Queued[] = [];
   private qHead = 0;
@@ -158,6 +212,9 @@ export class Sim {
   private wavePending: number[];
   private nextId = 1;
   private scratch: Int32Array;
+  private hostiles = 0;
+  /** Seconds a friendly packet gets, per port. */
+  private ttl: number[];
 
   constructor(level: LevelData, seed = 1) {
     this.level = level;
@@ -171,12 +228,13 @@ export class Sim {
     this.wavePending = new Array(this.waveCount).fill(0);
     this.scratch = new Int32Array(this.board.n);
     this.refreshRoutes();
+    this.ttl = this.routes.map((r) => ((r.length - 1) / MALWARE.packet.speed) * (level.latency ?? 2));
   }
 
   /* ---------------------------------------------------------------- queries */
 
   get buildPhase(): boolean {
-    return this.qHead >= this.queue.length && this.malware.length === 0;
+    return this.qHead >= this.queue.length && this.hostiles === 0;
   }
 
   /** Spawning for every started wave is done. */
@@ -194,8 +252,15 @@ export class Sim {
 
   /** Bonus for calling the next wave while malware is still on the board. */
   earlyBonus(): number {
-    return this.malware.length > 0 ? 5 + (this.waveIndex + 1) : 0;
+    return this.hostiles > 0 ? 5 + (this.waveIndex + 1) : 0;
   }
+
+  /** Restoring the Core between waves gets pricier each time. */
+  repairCost(): number { return Math.round((REPAIR_COST * REPAIR_GROWTH ** this.repairs) / 5) * 5; }
+  canRepair(): boolean { return !this.result && this.buildPhase && this.integrity < this.maxIntegrity; }
+
+  /** Whether towers can see it as a target: friendlies never, disguised Trojans only once exposed. */
+  hostile(m: Malware): boolean { return m.alive && !m.friendly && !m.disguised; }
 
   clearBonus(wave: number): number { return 10 + 2 * (wave + 1); }
 
@@ -229,6 +294,7 @@ export class Sim {
     return false;
   }
 
+
   /** Whether `kind` can go at (cx, cy), and what the routes would become. */
   checkPlacement(kind: TowerKind, cx: number, cy: number): PlacementCheck {
     const cost = TOWERS[kind].cost;
@@ -239,13 +305,13 @@ export class Sim {
     const t = b.terrain[i];
     if (t === CORE) return bad('That\'s the Core');
     if (t === SPAWN) return bad('Spawn port');
-    if (t === BLOCK || t === CAP) return bad('Component in the way');
+    if (t === BLOCK || t === CAP) return bad('Infrastructure in the way');
     if (b.towerAt[i] >= 0) return bad('Occupied');
-    if (this.malwareOnCell(i)) return bad('Malware in the way');
+    if (this.malwareOnCell(i)) return bad('Traffic in the way');
     b.computeDist(this.scratch, i);
     if (!b.allSpawnsReach(this.scratch)) return bad('Blocks the only route');
     for (const m of this.malware) {
-      if (this.scratch[m.to] < 0 || this.scratch[m.from] < 0) return bad('Would trap malware');
+      if (this.scratch[m.to] < 0 || this.scratch[m.from] < 0) return bad('Would trap traffic');
     }
     const routes = b.spawns.map((_, s) => b.route(s, this.scratch));
     const delta = this.routeLength(routes) - this.routeLength();
@@ -265,7 +331,7 @@ export class Sim {
     const cell = this.board.idx(cx, cy);
     const t: Tower = {
       id: this.nextId++, kind, def, cx, cy, cell, path: [], stats: statsFor(kind, []),
-      cd: 0.15, angle: -Math.PI / 2, targeting: 'first', spent: def.cost, fresh: this.buildPhase,
+      cd: def.base.splash ? 1.2 : 0.15, angle: Math.PI / 2, aligned: false, idle: 0, targeting: 'first', focus: null, reading: [], volley: 0, volleyT: 0, spent: def.cost, fresh: this.buildPhase,
       kills: 0, dealt: 0, born: this.time, fired: -10,
     };
     this.bits -= def.cost;
@@ -303,6 +369,24 @@ export class Sim {
 
   setTargeting(t: Tower, mode: Targeting): void { t.targeting = mode; }
 
+  /** Points a tower at one packet until it dies or leaves range. Returns false when it's out of reach. */
+  setFocus(t: Tower, m: Malware | null): boolean {
+    if (m && (!m.alive || !t.def.targets || !this.inReach(t, m))) return false;
+    t.focus = m;
+    return true;
+  }
+
+  repair(): boolean {
+    const cost = this.repairCost();
+    if (!this.canRepair() || cost > this.bits) return false;
+    this.bits -= cost;
+    this.repairs++;
+    const amount = Math.min(REPAIR_AMOUNT, this.maxIntegrity - this.integrity);
+    this.integrity += amount;
+    this.events.push({ type: 'repair', amount, cost });
+    return true;
+  }
+
   startWave(): boolean {
     if (!this.canStartWave()) return false;
     const w = this.waveIndex;
@@ -318,6 +402,9 @@ export class Sim {
         entries.push({ t: this.time + (g.at ?? 0) + k * g.every, kind: g.type, port, hp: this.waveHp(g.type, w, g.hp ?? 1), wave: w });
       }
     }
+    // Legitimate traffic, spread over the wave.
+    const span = Math.max(4, ...entries.map((e) => e.t - this.time)), F = def.friendly ?? 0;
+    for (let k = 0; k < F; k++) entries.push({ t: this.time + ((k + 0.5) / F) * span, kind: 'packet', port: (k + w) % ports, hp: 1, wave: w });
     entries.sort((a, b) => a.t - b.t);
     // Drop finished entries so the queue doesn't grow forever.
     this.queue = this.queue.slice(this.qHead).concat(entries);
@@ -339,8 +426,9 @@ export class Sim {
     this.moveMalware();
     if (this.result) return;
     this.towersAct();
-    this.moveBolts();
     this.moveShells();
+    this.moveRails();
+    this.stepMines();
     this.sweep();
     this.checkEnd();
   }
@@ -371,7 +459,9 @@ export class Sim {
       const q = this.queue[this.qHead++];
       this.wavePending[q.wave]--;
       const cell = this.board.spawns[q.port];
-      this.spawnMalware(q.kind, cell, this.board.spawnDir(cell), q.hp, MALWARE[q.kind].reward, q.wave, null);
+      const m = this.spawnMalware(q.kind, cell, this.board.spawnDir(cell), q.hp, MALWARE[q.kind].reward, q.wave, null);
+      m.ttl = m.ttl0 = this.ttl[q.port];
+      m.port = q.port;
       this.events.push({ type: 'spawn', port: q.port });
     }
   }
@@ -379,27 +469,27 @@ export class Sim {
   private spawnMalware(kind: MalwareKind, cell: number, dir: number, hp: number, reward: number, wave: number, at: Malware | null): Malware {
     const def = MALWARE[kind];
     const b = this.board;
-    const spread = kind === 'trojan' ? 0 : 0.16;
+    const lane = kind === 'trojan' || kind === 'packet' ? 0 : (Math.floor(this.rng.range(0, 3)) - 1) * LANE;
     const m: Malware = {
       id: this.nextId++, kind, def,
       x: b.cx(cell) + 0.5, y: b.cy(cell) + 0.5,
-      ox: this.rng.range(-spread, spread), oy: this.rng.range(-spread, spread),
+      ox: -DY[dir] * lane, oy: DX[dir] * lane, lane,
       from: cell, to: cell, dir, hp, maxHp: hp, reward, wave,
       slow: 0, amp: 1, alive: true, flash: 0, age: 0,
+      friendly: kind === 'packet', disguised: kind === 'trojan', scan: 0, start: b.dist[cell], port: at ? at.port : 0, grind: 0, ttl: 0, ttl0: 1,
     };
     if (at) {
       // Burst children inherit the parent's spot on the route.
       m.x = at.x; m.y = at.y; m.from = at.from; m.to = at.to; m.dir = at.dir;
       const along = this.rng.range(-0.35, 0.2);
-      const DXs = [1, 0, 0, -1], DYs = [0, 1, -1, 0];
-      m.x -= DXs[at.dir] * along;
-      m.y -= DYs[at.dir] * along;
+      m.x -= DX[at.dir] * along;
+      m.y -= DY[at.dir] * along;
     } else {
       const nx = b.next(cell, dir);
       if (nx >= 0) { m.to = nx; m.dir = b.dirOf(cell, nx); }
     }
     this.malware.push(m);
-    this.waveAlive[wave]++;
+    if (!m.friendly) { this.waveAlive[wave]++; this.hostiles++; }
     return m;
   }
 
@@ -408,7 +498,7 @@ export class Sim {
     for (const m of this.malware) {
       m.slow = 0;
       m.amp = 1;
-      if (!fields.length) continue;
+      let grind = 0;
       const px = m.x + m.ox, py = m.y + m.oy;
       for (const t of fields) {
         const dx = px - (t.cx + 0.5), dy = py - (t.cy + 0.5);
@@ -416,8 +506,12 @@ export class Sim {
         if (dx * dx + dy * dy <= r * r) {
           if (t.stats.slow > m.slow) m.slow = t.stats.slow;
           if (t.stats.amp > m.amp) m.amp = t.stats.amp;
+          if (t.stats.grind > grind) grind = t.stats.grind;
         }
       }
+      // Grind: toward a crawl the longer it stays, never a stop.
+      m.grind = grind ? m.grind + DT : Math.max(0, m.grind - DT * 2);
+      if (grind) m.slow = Math.max(m.slow, m.slow + (grind - m.slow) * (1 - Math.exp(-m.grind / 3)));
     }
   }
 
@@ -427,7 +521,17 @@ export class Sim {
       if (!m.alive) continue;
       m.age += DT;
       if (m.flash > 0) m.flash = Math.max(0, m.flash - DT * 6);
-      let move = m.def.speed * (1 - m.slow) * DT;
+      let move = this.speedOf(m) * DT;
+      const ease = Math.min(1, move * 6);
+      m.ox += (-DY[m.dir] * m.lane - m.ox) * ease;
+      m.oy += (DX[m.dir] * m.lane - m.oy) * ease;
+      if (m.friendly && (m.ttl -= DT) <= 0) {
+        m.alive = false;
+        this.timedOut++;
+        this.events.push({ type: 'timeout', m });
+        continue;
+      }
+      if (m.disguised && this.remaining(m) <= m.start * ACTIVATE_AT) this.expose(m, null);
       for (let guard = 0; move > 1e-9 && guard < 8; guard++) {
         const tx = b.cx(m.to) + 0.5, ty = b.cy(m.to) + 0.5;
         const dx = tx - m.x, dy = ty - m.y;
@@ -441,7 +545,7 @@ export class Sim {
         m.y = ty;
         move -= d;
         m.from = m.to;
-        if (b.terrain[m.to] === CORE) { this.leak(m); break; }
+        if (b.terrain[m.to] === CORE) { if (m.friendly) this.deliver(m); else this.leak(m); break; }
         const nx = b.next(m.to, m.dir);
         if (nx < 0) break;
         m.dir = b.dirOf(m.to, nx);
@@ -451,10 +555,30 @@ export class Sim {
     }
   }
 
+  /** A disguised Trojan moves like the packet it's pretending to be. */
+  private speedOf(m: Malware): number { return (m.disguised ? MALWARE.packet.speed : m.def.speed) * (1 - m.slow); }
+
+  /** Forces a Trojan into its real form: every tower can see it from here on. */
+  private expose(m: Malware, by: Tower | null): void {
+    if (!m.disguised) return;
+    m.disguised = false;
+    this.events.push({ type: 'expose', m, by });
+  }
+
+  private deliver(m: Malware): void {
+    m.alive = false;
+    this.delivered++;
+    this.bits += m.reward;
+    this.earned += m.reward;
+    this.events.push({ type: 'deliver', m, bits: m.reward });
+  }
+
   private leak(m: Malware): void {
     m.alive = false;
     this.waveAlive[m.wave]--;
+    this.hostiles--;
     this.leaked++;
+    this.lastLeak = { kind: m.kind, port: m.port };
     this.integrity = Math.max(0, this.integrity - m.def.leak);
     const stole = Math.min(this.bits, m.def.steal);
     this.bits -= stole;
@@ -477,7 +601,7 @@ export class Sim {
   predict(m: Malware, t: number): [number, number] {
     const b = this.board;
     let x = m.x, y = m.y, to = m.to, dir = m.dir;
-    let move = m.def.speed * (1 - m.slow) * t;
+    let move = this.speedOf(m) * t;
     for (let guard = 0; move > 1e-9 && guard < 32; guard++) {
       const tx = b.cx(to) + 0.5, ty = b.cy(to) + 0.5;
       const dx = tx - x, dy = ty - y;
@@ -490,58 +614,144 @@ export class Sim {
       dir = b.dirOf(to, nx);
       to = nx;
     }
-    return [x + m.ox, y + m.oy];
+    return [x - DY[dir] * m.lane, y + DX[dir] * m.lane];
   }
 
-  private pick(t: Tower, minR: number, maxR: number): Malware | null {
+  /**
+   * `n` points strung along the route, `gap` cells apart, centered on where `m` will be in `t` seconds.
+   * Ahead follows the flow field; behind follows the route it came along.
+   */
+  private lineAlong(m: Malware, t: number, n: number, gap: number): [number, number][] {
+    const b = this.board;
+    const [px, py] = this.predict(m, t);
+    const cell = b.idx(Math.min(b.cols - 1, Math.max(0, Math.floor(px))), Math.min(b.rows - 1, Math.max(0, Math.floor(py))));
+    const r = this.routes.find((q) => q.includes(cell));
+    if (!r) { // off the current routes (they just changed): a straight line
+      return Array.from({ length: n }, (_, k) => [px + DX[m.dir] * (k - (n - 1) / 2) * gap, py + DY[m.dir] * (k - (n - 1) / 2) * gap]);
+    }
+    const i = r.indexOf(cell);
+    const at = (s: number): [number, number] => {
+      const q = Math.min(r.length - 1, Math.max(0, i + s)), a = Math.floor(q), c = Math.min(r.length - 1, a + 1), f = q - a;
+      return [b.cx(r[a]) + 0.5 + (b.cx(r[c]) - b.cx(r[a])) * f, b.cy(r[a]) + 0.5 + (b.cy(r[c]) - b.cy(r[a])) * f];
+    };
+    // where along that cell it will be
+    const j = Math.min(r.length - 1, i + 1), dx = b.cx(r[j]) - b.cx(cell), dy = b.cy(r[j]) - b.cy(cell);
+    const f = (px - b.cx(cell) - 0.5) * dx + (py - b.cy(cell) - 0.5) * dy;
+    return Array.from({ length: n }, (_, k) => at(f + (k - (n - 1) / 2) * gap));
+  }
+
+  private inReach(t: Tower, m: Malware): boolean {
+    const dx = m.x + m.ox - (t.cx + 0.5), dy = m.y + m.oy - (t.cy + 0.5), d2 = dx * dx + dy * dy;
+    const rr = t.stats.range + m.def.radius;
+    return d2 <= rr * rr && d2 >= t.stats.minRange * t.stats.minRange;
+  }
+
+  /** Everything `ok` in reach, best first by the tower's targeting. */
+  private inRange(t: Tower, ok: (m: Malware) => boolean): Malware[] {
     const cx = t.cx + 0.5, cy = t.cy + 0.5;
-    let best: Malware | null = null;
-    let score = 0;
+    const out: { m: Malware; s: number }[] = [];
     for (const m of this.malware) {
-      if (!m.alive) continue;
-      const dx = m.x + m.ox - cx, dy = m.y + m.oy - cy;
-      const d2 = dx * dx + dy * dy;
-      const rr = maxR + m.def.radius;
-      if (d2 > rr * rr || d2 < minR * minR) continue;
+      if (!m.alive || !ok(m) || !this.inReach(t, m)) continue;
       let s: number;
       switch (t.targeting) {
-        case 'first': s = -this.remaining(m); break;
-        case 'last': s = this.remaining(m); break;
-        case 'strong': s = m.hp * 1000 - this.remaining(m); break;
-        default: s = -d2;
+        case 'first': s = this.remaining(m); break;
+        case 'last': s = -this.remaining(m); break;
+        case 'strong': s = this.remaining(m) - m.hp * 1000; break;
+        default: s = (m.x + m.ox - cx) ** 2 + (m.y + m.oy - cy) ** 2;
       }
-      if (!best || s > score) { best = m; score = s; }
+      out.push({ m, s });
     }
-    return best;
+    return out.sort((a, b) => a.s - b.s).map((o) => o.m);
   }
 
   private towersAct(): void {
     for (const t of this.towers) {
-      if (t.stats.rate <= 0) continue;
-      t.cd -= DT;
-      const s = t.stats;
-      const target = this.pick(t, s.minRange, s.range);
-      const cx = t.cx + 0.5, cy = t.cy + 0.5;
-      if (target && t.kind === 'filter') t.angle = Math.atan2(target.y + target.oy - cy, target.x + target.ox - cx);
-      if (t.cd > 0 || !target) continue;
-      t.cd = 1 / s.rate;
-      t.fired = this.time;
-      if (t.kind === 'filter') {
-        this.bolts.push({ x: cx, y: cy, target, lx: target.x + target.ox, ly: target.y + target.oy, dmg: s.damage, speed: s.projSpeed, from: t });
-      } else if (t.kind === 'mortar') {
-        const [px, py] = this.predict(target, s.flight);
-        t.angle = Math.atan2(py - cy, px - cx);
-        this.shells.push({
-          x0: cx, y0: cy, x1: px, y1: py, t: 0, T: s.flight, dmg: s.damage, splash: s.splash,
-          bomblets: s.bomblets, bombletDmg: s.bombletDmg, bombletSplash: s.bombletSplash, from: t, small: false,
-        });
-      }
-      this.events.push({ type: 'fire', tower: t });
+      if (t.focus && (!t.focus.alive || !this.inReach(t, t.focus))) t.focus = null;
+      if (t.kind === 'inspector') this.inspect(t);
+      else if (t.kind === 'sandbox') this.sandbox(t);
     }
   }
 
+  /**
+   * Inspector: it reads, it doesn't shoot. Each read strips its target there and then. With nothing hostile in range
+   * it reads the normal traffic, which harms nothing friendly and sees through a Trojan's disguise after a moment.
+   */
+  private inspect(t: Tower): void {
+    const s = t.stats;
+    t.cd -= DT;
+    if (s.allSeeing) for (const m of this.malware) if (m.disguised && m.alive && this.inReach(t, m)) this.expose(m, t);
+    let list = this.inRange(t, (m) => this.hostile(m));
+    if (!list.length) list = this.inRange(t, () => true); // quiet: read the traffic that looks normal
+    if (t.focus) list = [t.focus, ...list.filter((m) => m !== t.focus)];
+    t.reading = list.slice(0, s.targets);
+    if (t.cd > 0 || !t.reading.length) { if (t.cd < 0) t.cd = 0; return; }
+    t.cd += 1 / s.rate;
+    t.fired = this.time;
+    const share = s.allSeeing ? 1 / t.reading.length : 1; // one total rate, split
+    for (const m of t.reading) {
+      if (m.friendly) continue;
+      if (m.disguised) {
+        m.scan += 1 / s.rate;
+        if (m.scan >= SCAN_TIME) this.expose(m, t);
+        continue;
+      }
+      this.events.push({ type: 'read', tower: t, m });
+      this.damage(m, s.damage * share, t);
+    }
+  }
+
+  /** The Sandbox line: it loads and charges while its turret comes round, and fires the moment both are done. */
+  private sandbox(t: Tower): void {
+    const s = t.stats;
+    t.cd = Math.max(0, t.cd - DT);
+    if (t.volley > 0) t.volleyT -= DT;
+    // stick with a target while it stays in reach, unless the player picked another
+    let m: Malware | null = t.reading[0] ?? null;
+    if (m && (!this.hostile(m) || !this.inReach(t, m))) m = null;
+    if (t.focus && !t.focus.friendly) m = t.focus;
+    else if (!m || (t.cd > 0.4 && t.volley === 0)) m = this.inRange(t, (q) => this.hostile(q))[0] ?? null;
+    t.reading = m ? [m] : [];
+    const cx = t.cx + 0.5, cy = t.cy + 0.5;
+    if (!m) {
+      t.aligned = false;
+      t.idle += DT;
+      if (t.idle > 1.5) t.angle += clampStep(wrapAngle(Math.PI / 2 - t.angle), s.turn * 0.4 * DT); // back to neutral
+      if (t.volley > 0 && t.volleyT <= 0) { t.volley = 0; t.cd = 1 / s.rate; }
+      return;
+    }
+    t.idle = 0;
+    // aim where it will be: when the shot lands, plus the time the turret still needs to come round
+    const lead = s.flight + Math.min(0.5, Math.abs(wrapAngle(Math.atan2(m.y - cy, m.x - cx) - t.angle)) / s.turn);
+    const [ax, ay] = this.predict(m, lead);
+    const diff = wrapAngle(Math.atan2(ay - cy, ax - cx) - t.angle);
+    t.angle += clampStep(diff, s.turn * DT);
+    t.aligned = Math.abs(diff) < 0.1;
+    if (!t.aligned) return;
+    if (t.volley > 0) { if (t.volleyT > 0) return; } else if (t.cd > 0) return;
+    if (t.volley === 0) { t.volley = s.salvos; t.cd = 1 / s.rate; }
+    t.volley--;
+    t.volleyT = SALVO_GAP;
+    this.fire(t, m, s.salvos - 1 - t.volley);
+  }
+
+  private fire(t: Tower, m: Malware, salvo: number): void {
+    const s = t.stats, cx = t.cx + 0.5, cy = t.cy + 0.5;
+    t.fired = this.time;
+    const [px, py] = this.predict(m, s.flight);
+    if (s.rail) this.rails.push({ t: s.flight, target: m, x: px, y: py, from: t });
+    else {
+      const pts = s.cells ? this.lineAlong(m, s.flight, s.cells, s.mines ? 0.62 : 0.55) : [[px, py] as [number, number]];
+      pts.forEach(([x, y], k) => this.shells.push({
+        x0: cx, y0: cy, x1: x, y1: y, t: 0, T: s.flight + (s.cells ? k * WALK : 0),
+        dmg: s.damage, splash: s.splash, from: t, small: s.cells > 0, mine: s.mines, k, n: pts.length,
+      }));
+    }
+    this.events.push({ type: 'fire', tower: t, x: px, y: py, salvo });
+  }
+
   private damage(m: Malware, dmg: number, from: Tower): void {
-    if (!m.alive) return;
+    if (!m.alive || m.friendly) return;
+    this.expose(m, from); // a sandbox runs the code: a disguise doesn't survive it
     const d = dmg * m.amp;
     m.hp -= d;
     m.flash = 1;
@@ -553,6 +763,7 @@ export class Sim {
   private kill(m: Malware, from: Tower): void {
     m.alive = false;
     this.waveAlive[m.wave]--;
+    this.hostiles--;
     this.bits += m.reward;
     this.earned += m.reward;
     this.kills++;
@@ -560,57 +771,72 @@ export class Sim {
     this.events.push({ type: 'kill', m });
     const burst = m.def.burst;
     if (burst) {
+      // killed inside a Remote's cell, the worms come out missing a layer
+      const mul = burst.hpMul * (from.stats.rail ? 0.5 : 1);
       for (let k = 0; k < burst.count; k++) {
-        this.spawnMalware(burst.kind, m.to, m.dir, this.waveHp(burst.kind, m.wave, burst.hpMul), burst.reward, m.wave, m);
+        this.spawnMalware(burst.kind, m.to, m.dir, this.waveHp(burst.kind, m.wave, mul), burst.reward, m.wave, m);
       }
       this.events.push({ type: 'burst', m });
     }
   }
 
-  private moveBolts(): void {
-    const out: Bolt[] = [];
-    for (const b of this.bolts) {
-      if (b.target.alive) { b.lx = b.target.x + b.target.ox; b.ly = b.target.y + b.target.oy; }
-      const dx = b.lx - b.x, dy = b.ly - b.y;
-      const d = Math.sqrt(dx * dx + dy * dy);
-      const step = b.speed * DT;
-      if (d <= step + 0.05) {
-        if (b.target.alive) this.damage(b.target, b.dmg, b.from);
+  private moveShells(): void {
+    const landed: Shell[] = [];
+    this.shells = this.shells.filter((s) => { s.t += DT; if (s.t < s.T) return true; landed.push(s); return false; });
+    for (const s of landed) {
+      if (s.mine && !this.malware.some((m) => m.alive && !m.friendly && within(m, s.x1, s.y1, s.splash * 0.8))) {
+        const own = this.mines.filter((q) => q.from === s.from);
+        if (own.length >= MINE_CAP) this.dropMine(own[0]);
+        const mine: Mine = { id: this.nextId++, x: s.x1, y: s.y1, r: s.splash, dmg: s.dmg, life: MINE_LIFE, age: 0, from: s.from };
+        this.mines.push(mine);
+        this.events.push({ type: 'mine', mine, on: true });
         continue;
       }
-      b.x += (dx / d) * step;
-      b.y += (dy / d) * step;
-      out.push(b);
+      this.seal(s.x1, s.y1, s.splash, s.dmg, s.small ? 'small' : 'cell', s.from);
     }
-    this.bolts = out;
   }
 
-  private moveShells(): void {
-    const out: Shell[] = [];
-    const landed: Shell[] = [];
-    for (const s of this.shells) {
-      s.t += DT;
-      if (s.t >= s.T) landed.push(s);
-      else out.push(s);
+  /** A cell seals round whatever is inside at this instant and detonates. Nothing is moved; cells stack. */
+  private seal(x: number, y: number, r: number, dmg: number, kind: SealKind, from: Tower): void {
+    const caught = this.malware.filter((m) => m.alive && !m.friendly && within(m, x, y, r));
+    this.events.push({ type: 'seal', x, y, r, kind, tower: from, caught: caught.length, m: null });
+    for (const m of caught) this.damage(m, dmg, from);
+  }
+
+  /** Remote: one cell seals round one target, wherever it is. */
+  private moveRails(): void {
+    const hit: Rail[] = [];
+    this.rails = this.rails.filter((r) => {
+      if (r.target.alive) { r.x = r.target.x + r.target.ox; r.y = r.target.y + r.target.oy; }
+      r.t -= DT;
+      if (r.t > 0) return true;
+      hit.push(r);
+      return false;
+    });
+    for (const { target: m, x, y, from } of hit) {
+      this.events.push({ type: 'seal', x, y, r: 0.4, kind: 'rail', tower: from, caught: m.alive ? 1 : 0, m });
+      if (!m.alive) continue;
+      this.damage(m, from.stats.damage, from);
+      if (m.alive || !from.stats.rupture) continue;
+      // Breach: it died inside, so the cell ruptures, scaled to what it was
+      const size = Math.min(1, m.def.hp / MALWARE.trojan.hp);
+      this.seal(x, y, 0.45 + 0.85 * size, m.maxHp * (0.15 + 0.15 * size), 'rupture', from);
     }
-    this.shells = out;
-    for (const s of landed) {
-      let total = 0;
-      for (const m of this.malware) {
-        if (!m.alive) continue;
-        const dx = m.x + m.ox - s.x1, dy = m.y + m.oy - s.y1;
-        const r = s.splash + m.def.radius;
-        if (dx * dx + dy * dy <= r * r) { total += s.dmg * m.amp; this.damage(m, s.dmg, s.from); }
-      }
-      this.events.push({ type: 'impact', x: s.x1, y: s.y1, r: s.splash, dmg: total, small: s.small });
-      for (let k = 0; k < s.bomblets; k++) {
-        const a = (k / s.bomblets) * Math.PI * 2 + this.rng.range(-0.4, 0.4);
-        const r = this.rng.range(0.45, 1.05);
-        this.shells.push({
-          x0: s.x1, y0: s.y1, x1: s.x1 + Math.cos(a) * r, y1: s.y1 + Math.sin(a) * r, t: 0, T: 0.3,
-          dmg: s.bombletDmg, splash: s.bombletSplash, bomblets: 0, bombletDmg: 0, bombletSplash: 0, from: s.from, small: true,
-        });
-      }
+  }
+
+  private dropMine(q: Mine): void {
+    this.mines = this.mines.filter((x) => x !== q);
+    this.events.push({ type: 'mine', mine: q, on: false });
+  }
+
+  private stepMines(): void {
+    for (const q of [...this.mines]) {
+      q.age += DT;
+      q.life -= DT;
+      const trip = q.age > 0.25 && this.malware.some((m) => m.alive && !m.friendly && within(m, q.x, q.y, q.r * 0.45));
+      if (!trip && q.life > 0 && this.towers.includes(q.from)) continue;
+      this.dropMine(q);
+      if (trip) this.seal(q.x, q.y, q.r, q.dmg, 'mine', q.from);
     }
   }
 
@@ -629,7 +855,7 @@ export class Sim {
 
   private checkEnd(): void {
     if (this.result) return;
-    if (this.waveIndex >= this.waveCount && this.spawnsDone && this.malware.length === 0) {
+    if (this.waveIndex >= this.waveCount && this.spawnsDone && this.hostiles === 0) {
       this.result = 'win';
       this.events.push({ type: 'end', result: 'win' });
     }
@@ -641,3 +867,11 @@ export class Sim {
     return this.integrity >= three ? 3 : this.integrity >= two ? 2 : 1;
   }
 }
+
+const wrapAngle = (a: number): number => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+const clampStep = (d: number, s: number): number => Math.max(-s, Math.min(s, d));
+/** Whether it touches a circle. */
+const within = (m: Malware, x: number, y: number, r: number): boolean => {
+  const dx = m.x + m.ox - x, dy = m.y + m.oy - y, rr = r + m.def.radius;
+  return dx * dx + dy * dy <= rr * rr;
+};
