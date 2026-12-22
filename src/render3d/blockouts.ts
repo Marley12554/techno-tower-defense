@@ -278,6 +278,19 @@ abstract class Blockout extends Tower3D {
     this.cell.xw += dt * 0.8 * rate; this.cell.zw += dt * 0.5 * rate; this.cell.tumble += dt * 0.3 * rate;
     this.cell.update();
   }
+  /**
+   * Set by the game: its simulation decides where the turret points and when it fires, and the machine follows.
+   * `until` is the time left before the next shot, `fired` is set for the frame a shot leaves.
+   */
+  drive: { yaw: number; until: number; fired: boolean; target: THREE.Vector3 | null } | null = null;
+  /** World positions a shot leaves from: the muzzle, or a pod's ports. */
+  abstract muzzles(): THREE.Vector3[];
+  /** Reports a shot to whoever draws it (the lab; the game draws from its simulation's events). */
+  protected shoot(kind: 'lob' | 'salvo' | 'rail', flight: number, from: THREE.Vector3[], big = false): void {
+    if (this.drive || !this.target) return;
+    const to = this.target.clone().addScaledVector(this.vel, flight);
+    this.onFire?.({ kind, from: from[0], muzzles: from, to, color: ROLE.area, big });
+  }
   /** True once the turret points at where its target will be. */
   protected aligned = false;
   private lastSeen: THREE.Vector3 | null = null;
@@ -298,6 +311,13 @@ abstract class Blockout extends Tower3D {
    */
   protected traverse(dt: number, targets: THREE.Vector3[], rate: number, flight = 0.3): number {
     const tr = this.turret;
+    if (this.drive) {
+      tr.rotation.y = this.drive.yaw - this.root.rotation.y;
+      this.target = this.drive.target;
+      if (!this.target) return -1;
+      const w = tr.getWorldPosition(new THREE.Vector3());
+      return Math.hypot(this.target.x - w.x, this.target.z - w.z);
+    }
     if (!targets.length) {
       this.aligned = false; this.lastSeen = null; this.current = null; this.target = null; this.dir = 0;
       this.idleFor += dt;
@@ -346,6 +366,15 @@ abstract class Blockout extends Tower3D {
    */
   protected cycle(dt: number, period: number, fires: number[], ready: boolean): number {
     const prev = this.t;
+    if (this.drive) {
+      // the game's shots: load at the pace that finishes just as it's due, hold there, jump on the shot itself
+      const next = fires.find((f) => f > prev + 1e-4);
+      if (this.drive.fired) { this.t = next ?? fires[0]; return this.t - 1e-3; }
+      if (next === undefined) { this.t = prev + dt > fires[fires.length - 1] + 0.7 ? 0 : prev + dt; return prev; } // the shot's aftermath, then reload
+      const gap = next - 2e-3 - prev;
+      this.t = prev + Math.min(gap, dt * Math.max(1, gap / Math.max(dt, this.drive.until)));
+      return prev;
+    }
     let nt = prev + dt;
     for (const f of fires) if (prev < f && nt >= f && !ready) nt = f - 1e-4;
     this.t = nt % period;
@@ -611,6 +640,10 @@ export class SandboxMortar extends Blockout {
     g.add(this.cell.group);
     this.place();
   }
+  muzzles(): THREE.Vector3[] {
+    this.gun.updateWorldMatrix(true, false);
+    return (this.ports.length ? this.ports : [new THREE.Vector3(0, 0, this.muzzle + 0.03)]).map((p) => this.gun.localToWorld(p.clone()));
+  }
   private place(): void {
     this.gun.rotation.x = -(this.elev - this.kick);
     for (const { ram, a, b } of this.rams) ram.set(a, pitched(this.axis, this.gun.rotation.x, b[0], b[1], b[2]));
@@ -634,7 +667,7 @@ export class SandboxMortar extends Blockout {
     this.loader!.set(window4(t, 1.0, 1.8, 2.2, 2.8));
     this.capMat.emissiveIntensity = t < 2.8 ? 0.6 + 1.6 * ease(t / 2.8) : 0.6 + 1.6 * (1 - ease((t - 2.8) / 0.3));
     this.coilMat.emissiveIntensity = 0.12 + 1.5 * window4(t, 2.0, 2.8, 2.8, 3.4);
-    c.group.visible = t < 2.2 || (t >= 2.8 && t < 3.25);
+    c.group.visible = t < 2.2;
     if (t < 1.8) { // built in the cradle, then carried over
       c.scale = (this.stage === 'mk1' ? 1.15 : 0.8) * (t < 1.0 ? 0.15 + 0.85 * ease(t / 1.0) : 1); // Sandbox I's cube is small: shown a little larger
       c.unfold = this.stage === 'mk2' ? ease((t - 0.4) / 0.6) : 1;
@@ -643,11 +676,8 @@ export class SandboxMortar extends Blockout {
       const u = ease((t - 1.8) / 0.4);
       c.unfold = 1 - u; c.scale = 0.8 - 0.35 * u;
       c.group.position.copy(this.loader!.cellPos().lerp(new THREE.Vector3(0, 0, this.muzzle - 0.04), u));
-    } else if (t >= 2.8 && t < 3.25) { // fired out of it
-      c.unfold = 0; c.scale = 0.5;
-      c.group.position.set(0, 0, this.muzzle + 0.03 + ((t - 2.8) / 0.45) * 0.6);
     }
-    if (prev < 2.8 && this.t >= 2.8) { this.kick = 0.04; if (this.stage === 'mk2') this.recoil = 0.035; }
+    if (prev < 2.8 && this.t >= 2.8) { this.kick = 0.09; if (this.stage === 'mk2') this.recoil = 0.05; this.shoot('lob', 1.0, this.muzzles()); }
     this.recoil = Math.max(0, this.recoil - dt * 0.08); // the barrel runs back out on its slide
     this.tube.position.z = -this.recoil;
     this.spin(dt, t < 1.0 ? 1 : 2);
@@ -678,16 +708,15 @@ export class SandboxMortar extends Blockout {
     const split = ease((t - 2.1) / 0.7);
     this.cubes.forEach((cube, k) => {
       const port = this.ports[k];
-      cube.visible = t > 2.1 && t < F + 0.45;
+      cube.visible = t > 2.1 && t < F;
       if (!cube.visible) return;
       const net = T.clone().add(new THREE.Vector3(NET[k][0], NET[k][1], NET[k][2]).multiplyScalar(CROSS * split));
       if (t < 2.8) { cube.position.copy(net); cube.scale.setScalar(0.5 * Math.max(0.3, split)); }
-      else if (t < F) { const u = ease((t - 2.8) / 0.6); cube.position.copy(net.lerp(port, u)); cube.scale.setScalar(0.5 + 0.5 * u); }
-      else { cube.position.copy(port).add(new THREE.Vector3(0, 0, ((t - F) / 0.45) * 0.6)); cube.scale.setScalar(0.7); }
+      else { const u = ease((t - 2.8) / 0.6); cube.position.copy(net.lerp(port, u)); cube.scale.setScalar(0.5 + 0.5 * u); }
     });
     this.coilMat.emissiveIntensity = 0.12 + 1.5 * window4(t, F - 0.6, F, F, F + 0.6);
     this.capMat.emissiveIntensity = t < F ? 0.6 + 1.6 * ease(t / F) : 0.6 + 1.6 * Math.max(0, 1 - (t - F) / 0.3);
-    if (prev < F && this.t >= F) this.kick = 0.04;
+    if (prev < F && this.t >= F) { this.kick = 0.1; this.shoot('salvo', 1.0, this.muzzles()); }
     this.spin(dt, t < 1.7 ? 1 : 2);
   }
   /** Cluster I and Hive: the tesseract unfolds into its eight cubes in front of the pod; they slot into the ports and fire. */
@@ -708,19 +737,18 @@ export class SandboxMortar extends Blockout {
     void hive;
     this.cubes.forEach((cube, k) => {
       const second = k >= 4, f = second ? 4.5 : 3.2, front = this.ports[k % 4], inside = front.clone().setZ(front.z - 0.07);
-      cube.visible = t > 1.7 && t < f + 0.45 && !(second && t > 3.0 && t < 3.7);
+      cube.visible = t > 1.7 && t < f && !(second && t > 3.0 && t < 3.7);
       if (!cube.visible) return;
       const net = C.clone().add(new THREE.Vector3(NET[k][0], NET[k][1], NET[k][2]).multiplyScalar(CROSS * split));
       if (t < 2.4) { cube.position.copy(net); cube.scale.setScalar(0.5 * Math.max(0.3, split)); }
       else if (t < 3.0) { const u = ease((t - 2.4) / 0.6); cube.position.copy(net.lerp(second ? inside : front, u)); cube.scale.setScalar(0.5 + 0.5 * u); } // slotted in
-      else if (t < f) cube.position.copy(second ? inside.clone().lerp(front, ease((t - 3.7) / 0.4)) : front); // waiting in its port
-      else { cube.position.copy(front).add(new THREE.Vector3(0, 0, ((t - f) / 0.45) * 0.6)); cube.scale.setScalar(0.7); } // fired
+      else cube.position.copy(second ? inside.clone().lerp(front, ease((t - 3.7) / 0.4)) : front); // waiting in its port
     });
     let coilU = 0, capU = 1;
     for (const f of fires) { coilU = Math.max(coilU, window4(t, f - 0.6, f, f, f + 0.6)); if (t >= f && t < f + 0.4) capU = 0; }
     this.coilMat.emissiveIntensity = 0.12 + 1.5 * coilU;
     this.capMat.emissiveIntensity = 0.6 + 1.6 * capU * Math.min(1, t / 1.5);
-    for (const f of fires) if (prev < f && this.t >= f) this.kick = 0.04;
+    for (const f of fires) if (prev < f && this.t >= f) { this.kick = 0.08; this.shoot('salvo', 1.0, this.muzzles()); }
     this.spin(dt, t < 0.9 ? 1 : 2);
   }
 }
@@ -896,6 +924,7 @@ export class RemoteRailgun extends Blockout {
     sl.add(this.cell.group);
     this.place();
   }
+  muzzles(): THREE.Vector3[] { this.slide.updateWorldMatrix(true, false); return [this.slide.localToWorld(new THREE.Vector3(0, 0, this.END + 0.06))]; }
   private place(): void {
     this.gun.rotation.x = this.pitch;
     this.slide.position.z = -this.recoil;
@@ -959,11 +988,11 @@ export class RemoteRailgun extends Blockout {
     this.capMat.emissiveIntensity = 0.6 + 1.6 * ch;
     this.railMat.emissiveIntensity = 0.12 + 0.45 * ch;
     const z0 = -0.1, span = this.END - z0;
-    const ft = t - fireAt, flying = ft >= 0 && ft < 0.32;
+    const ft = t - fireAt, FT = 0.12, flying = ft >= 0 && ft < FT;
     if (flying) {
-      const u = ft / 0.32;
-      this.fly = holdZ + (this.END + 0.4 - holdZ) * u * u; // it accelerates down the rails
-      c.group.visible = true; c.unfold = Math.max(0, 1 - u * 4); c.scale = 0.55;
+      const u = ft / FT;
+      this.fly = holdZ + (this.END + 0.1 - holdZ) * u * u; // it accelerates down the rails; past the muzzle the shot's own effect takes over
+      c.group.visible = this.fly < this.END; c.unfold = Math.max(0, 1 - u * 4); c.scale = 0.55;
       c.group.position.set(0, 0.0, this.fly);
       this.arc.visible = this.fly < this.END; this.arc.position.set(0, 0.0, Math.max(holdZ, this.fly - 0.05));
       // what's left of the charge is the stretch still ahead of the cell
@@ -972,7 +1001,7 @@ export class RemoteRailgun extends Blockout {
       this.fillMat.opacity = 0.95;
     } else {
       this.arc.visible = false;
-      if (ft >= 0.32) c.group.visible = false;
+      if (ft >= FT) c.group.visible = false;
       for (const f of this.fills) { f.position.z = z0; f.scale.z = Math.max(0.001, ch * span); }
       this.fillMat.opacity = 0.2 + 0.65 * ch;
     }
@@ -983,8 +1012,8 @@ export class RemoteRailgun extends Blockout {
       if (flying) glow = (this.fly < k.z ? 0.86 : 0.04) + 2.6 * Math.exp(-(((this.fly - k.z) / 0.05) ** 2)); // fires as the cell passes, then spent
       k.mat.emissiveIntensity = glow;
     }
-    if (prev < fireAt && t >= fireAt) this.recoil = T2 ? 0.045 : 0.035;
-    this.recoil = Math.max(0, this.recoil - dt * 0.07);
+    if (prev < fireAt && t >= fireAt) { this.recoil = T2 ? 0.075 : 0.055; this.shoot('rail', 0.1, this.muzzles(), T2); }
+    this.recoil = Math.max(0, this.recoil - dt * (this.recoil > 0.02 ? 0.12 : 0.05)); // runs back out, easing home
     this.place();
     this.spin(dt, t >= formAt && t < fireAt ? 2 : 1);
   }

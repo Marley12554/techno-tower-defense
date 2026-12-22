@@ -43,7 +43,9 @@ import { buildTower as buildR4 } from '../../src/render3d/legacy/r4';
 import { buildPrev } from '../../src/render3d/legacy/r7';
 import { Tesseract } from '../../src/render3d/tesseract';
 import { GEN, ROLE, box, contactShadow, findClipping, findFloating, glow, lightPool } from '../../src/render3d/kit';
-import { showCompromised } from './compromised';
+import { showCompromised } from '../../src/ui/compromised';
+import { Batch } from '../../src/render3d/batch';
+import { ShotFx } from '../../src/render3d/shots';
 
 type Lineage = 'inspector' | 'throttler' | 'sandbox';
 const LINEAGES: Record<Lineage, { label: string; color: string; redone: boolean; stages: [Stage, string, string][] }> = {
@@ -376,7 +378,26 @@ function nearestPacket(p: THREE.Vector3): Packet | null {
   for (const k of packets) { const d = k.pos.distanceTo(p); if (d < bd) { bd = d; best = k; } }
   return best;
 }
+const batch = new Batch();
+scene.add(batch.group);
+const shots = new ShotFx(batch);
+/** The Sandbox line's shots, drawn by the same module the game uses. */
+function onShot(e: FireEvent): void {
+  const from = e.muzzles ?? [e.from], strike = (p: THREE.Vector3, n: number) => { const k = nearestPacket(p); if (k) hit(k, n); };
+  if (e.kind === 'rail') {
+    const at = nearestPacket(e.to)?.pos.clone() ?? e.to.clone();
+    shots.rail(from[0], at, 0.09, !!e.big);
+    shots.add(0.09, () => {}, () => { strike(at, 6); shots.seal(at, 0.4, 'rail', at.clone().sub(from[0]).normalize(), e.big); if (e.big) shots.add(0.22, () => {}, () => shots.rupture(at, 0.9)); });
+  } else if (e.kind === 'lob') {
+    const z = e.to.clone().setY(0);
+    shots.lob(from[0], z, 0.85, 0.8, { dims: 4 }, () => { shots.seal(z, 0.8, 'cell'); strike(z.setY(0.28), 3); });
+  } else {
+    const n = from.length, zs = Array.from({ length: n }, (_, i) => e.to.clone().add(new THREE.Vector3((i - (n - 1) / 2) * 0.5, 0, 0)).setY(0));
+    shots.salvo(from, zs, zs.map((_, i) => 0.85 + i * 0.07), 0.5, (i) => { shots.seal(zs[i], 0.5, 'small'); strike(zs[i].clone().setY(0.28), 1); });
+  }
+}
 function onFire(e: FireEvent): void {
+  if (e.kind === 'lob' || e.kind === 'salvo' || e.kind === 'rail') return onShot(e);
   const to = e.to.clone();
   const pk = nearestPacket(to);
   if (e.kind === 'field') {
@@ -617,8 +638,8 @@ buildWorld();
 let last = performance.now(), tAcc = 0, frames = 0, fpsAt = performance.now();
 const fpsEl = $('fps');
 function frame(now: number): void {
-  requestAnimationFrame(frame);
-  const realDt = Math.min(0.05, (now - last) / 1000);
+  if (!stepping) requestAnimationFrame(frame);
+  const realDt = stepping ? stepDt : Math.min(0.05, (now - last) / 1000);
   last = now;
   const dt = slow ? realDt * 0.3 : realDt;
   tAcc += dt;
@@ -733,15 +754,22 @@ function frame(now: number): void {
     f.update(k);
     if (k >= 1) { scene.remove(f.obj); fx.splice(i, 1); }
   }
+  shots.update(dt);
+  batch.flush(tAcc);
+  if (shots.shake > 0) { camera.position.x += (Math.random() - 0.5) * shots.shake * 0.5; camera.position.y += (Math.random() - 0.5) * shots.shake * 0.5; }
   placeLabels();
   composer.render();
   frames++;
   if (now - fpsAt > 1000) { fpsEl.textContent = `${Math.round((frames * 1000) / (now - fpsAt))} FPS`; frames = 0; fpsAt = now; }
 }
+let stepping = false, stepDt = 1 / 30;
 let pinned: number | null = null;
 const pinPos = new THREE.Vector3();
 requestAnimationFrame(frame);
 (window as unknown as { __lab: unknown }).__lab = {
+  /** Test hook: stops the clock and renders `n` frames of `dt` seconds, so slow renderers can film real motion. */
+  step: (n: number, dt = 1 / 30) => { stepping = true; stepDt = dt; for (let i = 0; i < n; i++) frame(performance.now()); },
+  shots, batch,
   three: THREE, // for test scripts (the moving-parts clip sweep)
   get slots() { return slots; },
   get packets() { return packets; }, // test hook: jam / exposed state

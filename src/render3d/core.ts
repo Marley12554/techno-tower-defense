@@ -4,7 +4,12 @@ import { Foundation, contactShadow, glow, lightPool } from './kit';
 
 export type Stage = 'mk1' | 'mk2' | 'mk3' | 'mk4' | 'cluster1' | 'cluster2' | 'remote1' | 'remote2';
 
-export interface FireEvent { from: THREE.Vector3; to: THREE.Vector3; kind: 'beam' | 'isolate' | 'field'; color: THREE.Color; tier?: number; bomblets?: number }
+export interface FireEvent {
+  from: THREE.Vector3; to: THREE.Vector3; color: THREE.Color; tier?: number; bomblets?: number;
+  /** 'lob', 'salvo' and 'rail' are the Sandbox line's shots; `muzzles` are the ports a salvo leaves from. */
+  kind: 'beam' | 'isolate' | 'field' | 'lob' | 'salvo' | 'rail';
+  muzzles?: THREE.Vector3[]; big?: boolean;
+}
 
 export const tmp = new THREE.Vector3();
 
