@@ -218,7 +218,7 @@ export class Sim {
 
   constructor(level: LevelData, seed = 1) {
     this.level = level;
-    this.board = new Board(level.grid);
+    this.board = new Board(level.grid, level.paths);
     this.rng = new Rng(seed);
     this.bits = level.startBits;
     this.integrity = level.integrity;
@@ -307,6 +307,11 @@ export class Sim {
     if (t === SPAWN) return bad('Spawn port');
     if (t === BLOCK || t === CAP) return bad('Infrastructure in the way');
     if (b.towerAt[i] >= 0) return bad('Occupied');
+    if (b.fixed) {
+      if (b.isRoute(i)) return bad('On the route');
+      const ok = cost <= this.bits;
+      return { ok, legal: true, reason: ok ? '' : `Need ${cost - this.bits} more bits`, cost, routes: this.routes, delta: 0 };
+    }
     if (this.malwareOnCell(i)) return bad('Traffic in the way');
     b.computeDist(this.scratch, i);
     if (!b.allSpawnsReach(this.scratch)) return bad('Blocks the only route');
@@ -435,6 +440,7 @@ export class Sim {
 
   private gridChanged(): void {
     const b = this.board;
+    if (b.fixed) { this.gridVersion++; return; }
     b.computeDist(b.dist);
     // Malware between two cells turns around if the new route runs back the way it came.
     for (const m of this.malware) {
@@ -476,7 +482,7 @@ export class Sim {
       ox: -DY[dir] * lane, oy: DX[dir] * lane, lane,
       from: cell, to: cell, dir, hp, maxHp: hp, reward, wave,
       slow: 0, amp: 1, alive: true, flash: 0, age: 0,
-      friendly: kind === 'packet', disguised: kind === 'trojan', scan: 0, start: b.dist[cell], port: at ? at.port : 0, grind: 0, ttl: 0, ttl0: 1,
+      friendly: kind === 'packet', disguised: kind === 'trojan', scan: 0, start: b.left(cell, dir), port: at ? at.port : 0, grind: 0, ttl: 0, ttl0: 1,
     };
     if (at) {
       // Burst children inherit the parent's spot on the route.
@@ -594,10 +600,10 @@ export class Sim {
   remaining(m: Malware): number {
     const b = this.board;
     const tx = b.cx(m.to) + 0.5, ty = b.cy(m.to) + 0.5;
-    return b.dist[m.to] + Math.abs(tx - m.x) + Math.abs(ty - m.y);
+    return b.left(m.to, m.dir) + Math.abs(tx - m.x) + Math.abs(ty - m.y);
   }
 
-  /** Where `m` will be after `t` seconds at its current speed, following the flow field. */
+  /** Where `m` will be after `t` seconds at its current speed, following its route. */
   predict(m: Malware, t: number): [number, number] {
     const b = this.board;
     let x = m.x, y = m.y, to = m.to, dir = m.dir;
@@ -619,17 +625,20 @@ export class Sim {
 
   /**
    * `n` points strung along the route, `gap` cells apart, centered on where `m` will be in `t` seconds.
-   * Ahead follows the flow field; behind follows the route it came along.
+   * Follows its own route, also where that crosses itself.
    */
   private lineAlong(m: Malware, t: number, n: number, gap: number): [number, number][] {
     const b = this.board;
     const [px, py] = this.predict(m, t);
     const cell = b.idx(Math.min(b.cols - 1, Math.max(0, Math.floor(px))), Math.min(b.rows - 1, Math.max(0, Math.floor(py))));
-    const r = this.routes.find((q) => q.includes(cell));
+    const own = this.routes[m.port], r = own?.includes(cell) ? own : this.routes.find((q) => q.includes(cell));
     if (!r) { // off the current routes (they just changed): a straight line
       return Array.from({ length: n }, (_, k) => [px + DX[m.dir] * (k - (n - 1) / 2) * gap, py + DY[m.dir] * (k - (n - 1) / 2) * gap]);
     }
-    const i = r.indexOf(cell);
+    // a crossing is on the route twice: take the pass it will be on
+    const want = r.length - 1 - (this.remaining(m) - this.speedOf(m) * t);
+    let i = r.indexOf(cell);
+    r.forEach((c, k) => { if (c === cell && Math.abs(k - want) < Math.abs(i - want)) i = k; });
     const at = (s: number): [number, number] => {
       const q = Math.min(r.length - 1, Math.max(0, i + s)), a = Math.floor(q), c = Math.min(r.length - 1, a + 1), f = q - a;
       return [b.cx(r[a]) + 0.5 + (b.cx(r[c]) - b.cx(r[a])) * f, b.cy(r[a]) + 0.5 + (b.cy(r[c]) - b.cy(r[a])) * f];

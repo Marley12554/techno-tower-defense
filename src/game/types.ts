@@ -113,11 +113,19 @@ export interface LevelData {
   id: string;
   name: string;
   sector: string;
+  /** One line on what the map asks for. */
+  brief?: string;
   /**
    * One string per row. `.` open, `#` server rack (blocked), `o` switch (blocked),
    * `S` malware spawn port, `C` the Core.
    */
   grid: string[];
+  /**
+   * Prebuilt routes, one per spawn port in reading order, as corner points from the port to a Core cell. Malware keeps
+   * to them and nothing can be built on them; they may cross themselves (straight over). Without them, malware paths
+   * around the towers (mazing).
+   */
+  paths?: [number, number][][];
   startBits: number;
   integrity: number;
   /** Friendly packets time out after this many times the empty map's travel time. */

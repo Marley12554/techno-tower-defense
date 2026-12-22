@@ -2,22 +2,27 @@
   "id": "m1",
   "name": "Boot Sector",
   "sector": "01",
-  "grid": [
-    "..................",
-    "S.................",
-    "....##......o.....",
-    "....##............",
-    "..........###...CC",
-    "..........###...CC",
-    "....##............",
-    "....##......o.....",
-    "S.................",
-    ".................."
-  ],
+  "brief": "The route loops back over itself. What covers the crossing fires twice.",
   "startBits": 180,
   "integrity": 20,
-  "hpGrowth": 0.15,
+  "hpGrowth": 0.46,
   "stars": [20, 12],
+  "latency": 2.2,
+  "grid": [
+    "..................",
+    "..#...............",
+    "..#......##.....#.",
+    "..................",
+    "S.................",
+    "..................",
+    ".......o...#......",
+    ".....CC...##....#.",
+    ".....CC......o....",
+    ".................."
+  ],
+  "paths": [
+    [[0, 4], [14, 4], [14, 1], [5, 1], [5, 7]]
+  ],
   "waves": [
     {"groups": [{"type": "worm", "count": 8, "every": 1.0}], "friendly": 1},
     {"groups": [{"type": "worm", "count": 14, "every": 0.7}], "friendly": 2},
@@ -34,6 +39,5 @@
     {"groups": [{"type": "worm", "count": 44, "every": 0.22}, {"type": "spyware", "count": 12, "every": 0.5, "at": 7}], "friendly": 4},
     {"groups": [{"type": "trojan", "count": 8, "every": 2.2}, {"type": "spyware", "count": 16, "every": 0.45, "at": 3}], "friendly": 4},
     {"groups": [{"type": "worm", "count": 40, "every": 0.25}, {"type": "spyware", "count": 20, "every": 0.4, "at": 6}, {"type": "trojan", "count": 8, "every": 2, "at": 3, "hp": 1.15}], "friendly": 4}
-  ],
-  "latency": 2.2
+  ]
 }

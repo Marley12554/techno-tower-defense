@@ -31,8 +31,9 @@ describe('board', () => {
 
   it('every shipped level is connected and well formed', () => {
     for (const l of LEVELS) {
-      const b = new Board(l.grid);
+      const b = new Board(l.grid, l.paths); // throws if a path leaves its spawn, bends, hits something or misses the Core
       expect(b.allSpawnsReach(b.dist)).toBe(true);
+      expect(b.fixed).toHaveLength(b.spawns.length);
       expect(l.waves.length).toBeGreaterThanOrEqual(15);
     }
   });
@@ -61,9 +62,10 @@ describe('placement', () => {
   it('rejects components, the Core, spawns and unaffordable towers', () => {
     const l = LEVELS[0];
     const s = new Sim(l);
-    expect(s.checkPlacement('inspector', 4, 2).reason).toBe('Infrastructure in the way');
-    expect(s.checkPlacement('inspector', 16, 4).reason).toBe("That's the Core");
-    expect(s.checkPlacement('inspector', 0, 1).reason).toBe('Spawn port');
+    expect(s.checkPlacement('inspector', 9, 2).reason).toBe('Infrastructure in the way');
+    expect(s.checkPlacement('inspector', 5, 7).reason).toBe("That's the Core");
+    expect(s.checkPlacement('inspector', 0, 4).reason).toBe('Spawn port');
+    expect(s.checkPlacement('inspector', 3, 4).reason).toBe('On the route');
     s.bits = 10;
     const c = s.checkPlacement('sandbox', 8, 0);
     expect(c.ok).toBe(false);
@@ -140,9 +142,37 @@ function build(s: Sim, kind: Tower['kind'], cx: number, cy: number, ...ups: stri
   return t;
 }
 
+describe('prebuilt routes', () => {
+  it('cross themselves: malware goes straight over and walks the whole loop', () => {
+    const s = new Sim({ ...LEVELS[0], integrity: 99, waves: [{ groups: [{ type: 'worm', count: 1, every: 1 }] }] });
+    s.startWave();
+    const seen: number[] = [];
+    let left = Infinity;
+    for (let n = 0; n < 60 * 120 && !s.leaked; n++) {
+      s.step();
+      const m = s.malware[0];
+      if (!m) continue;
+      if (seen[seen.length - 1] !== m.from) seen.push(m.from);
+      expect(s.remaining(m)).toBeLessThanOrEqual(left + 1e-9); // never jumps to the other pass
+      left = s.remaining(m);
+    }
+    expect(s.leaked).toBe(1);
+    const r = s.routes[0];
+    expect(new Set(r).size).toBe(r.length - 1); // one cell is on it twice
+    expect(seen).toEqual(r.slice(0, seen.length));
+    expect(seen.length).toBeGreaterThanOrEqual(r.length - 1);
+  });
+  it('do not move for towers', () => {
+    const s = new Sim(LEVELS[0]);
+    const before = s.routes.map((r) => r.join());
+    s.place('inspector', 6, 3);
+    expect(s.routes.map((r) => r.join())).toEqual(before);
+  });
+});
+
 describe('routes', () => {
   it('mirror on a mirrored map', () => {
-    const b = new Board(LEVELS[0].grid);
+    const b = new Board(['......', 'S..#..', '....CC', '....CC', 'S..#..', '......']);
     const [a, c] = [b.route(0), b.route(1)];
     expect(c.map((i) => [b.cx(i), b.rows - 1 - b.cy(i)])).toEqual(a.map((i) => [b.cx(i), b.cy(i)]));
   });

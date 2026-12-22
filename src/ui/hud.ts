@@ -12,7 +12,7 @@ export const COUNTER: Record<MalwareKind, string> = {
   worm: 'Answer: Sandboxes over a long, packed route. Clusters shred them.',
   spyware: 'Answer: Inspectors, with a Jammer holding it in range. Sandbox cells land behind it.',
   trojan: 'Answer: Inspectors catch it early when they have nothing else to read. Remotes crack it.',
-  packet: "Slowing traffic slows these too. Their deadline is the price of a longer route.",
+  packet: "Slowing traffic slows these too. They pay only if they make their deadline.",
 };
 export type Tab = 'deploy' | 'asset' | 'log';
 export interface HudHooks {
@@ -162,7 +162,7 @@ export class Hud {
     if (rp !== L.repair) { L.repair = rp; this.repairBtn.classList.toggle('hidden', !rp); this.repairCost.textContent = String(sim.repairCost()); this.repairBtn.classList.toggle('poor', sim.repairCost() > sim.bits); }
     for (const [kind, el] of this.cards) el.classList.toggle('poor', TOWERS[kind].cost > sim.bits);
     const lk = `${sim.delivered}|${sim.timedOut}`;
-    if (lk !== L.link) { L.link = lk; this.link.innerHTML = `<span class="lbl">Packets</span><b>${sim.delivered}</b>${sim.timedOut ? `<i>${sim.timedOut} lost</i>` : ''}`; }
+    if (lk !== L.link) { L.link = lk; this.link.innerHTML = `<span class="lbl">Packets</span><b>${sim.delivered}</b><small>delivered</small>${sim.timedOut ? `<i>${sim.timedOut} lost</i>` : ''}`; }
     if (this.chipsFor !== sim.waveIndex) this.preview(sim);
 
     const st = sim.result ? 'done' : sim.canStartWave() ? (sim.buildPhase ? `start${sim.waveIndex}` : `early${sim.earlyBonus()}`) : sim.waveIndex < sim.waveCount ? 'incoming' : 'final';

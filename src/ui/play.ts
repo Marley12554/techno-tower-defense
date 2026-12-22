@@ -434,13 +434,14 @@ export class Play {
     requestAnimationFrame(() => {
       if (!done('place')) {
         if (this.sim.towers.length) { mark('place'); }
+        else if (!this.sim.buildPhase) { hud.coach(null); return; }
         else { hud.coach('Drag a defense onto the grid', hud.cards.get('inspector')!); return; }
       }
       if (!done('start')) {
         if (this.sim.waveIndex > 0) mark('start');
         else { hud.coach('Start the wave when ready', hud.goButton); return; }
       }
-      if (!done('maze') && this.sim.buildPhase && this.sim.waveIndex >= 1) {
+      if (!this.sim.board.fixed && !done('maze') && this.sim.buildPhase && this.sim.waveIndex >= 1) {
         mark('maze');
         hud.banner('Tip', 'Traffic paths around your defenses. Build walls to make the route longer.', 'tip');
       }

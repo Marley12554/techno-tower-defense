@@ -11,9 +11,8 @@ const only = process.argv[2];
 const seeds = Number(process.argv[3] ?? 4);
 
 const builds: Record<string, BotOptions> = {
-  'maze+cluster': DEFAULT_BOT,
-  'maze+remote': { ...DEFAULT_BOT, branch: 'r1' },
-  'no maze': { ...DEFAULT_BOT, maze: 0 },
+  'mixed+cluster': DEFAULT_BOT,
+  'mixed+remote': { ...DEFAULT_BOT, branch: 'r1' },
   'inspectors only': { ...DEFAULT_BOT, order: ['inspector', 'inspector', 'up'] },
   'clusters only': { ...DEFAULT_BOT, order: ['sandbox', 'up', 'up'] },
   'remotes only': { ...DEFAULT_BOT, order: ['sandbox', 'up', 'up'], branch: 'r1' },

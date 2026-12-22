@@ -125,6 +125,16 @@ export class App {
 
   /* ---------------------------------------------------------------- brief */
 
+  /** A map to pick, drawn as its route. */
+  private mapTile(l: LevelData, on: boolean): HTMLElement {
+    const cols = l.grid[0].length, rows = l.grid.length, core = l.paths?.[0][l.paths[0].length - 1];
+    const el = this.btn('', `maptile${on ? ' on' : ''}`, () => { if (!on) this.brief(l); });
+    el.setAttribute('aria-label', `Sector ${l.sector}, ${l.name}`);
+    const cy = l.grid.findIndex((r) => r.includes('C')), cx = core ? l.grid[cy].indexOf('C') : 0;
+    el.innerHTML = `<svg viewBox="0 0 ${cols} ${rows}">${(l.paths ?? []).map((p) => `<polyline points="${p.map(([x, y]) => `${x + 0.5},${y + 0.5}`).join(' ')}"/>`).join('')}<rect x="${cx + 0.1}" y="${cy + 0.1}" width="1.8" height="1.8" rx=".3"/></svg><span>${l.sector}</span>`;
+    return el;
+  }
+
   private brief(level: LevelData): void {
     this.level = level;
     const kinds = [...new Set(level.waves.flatMap((w) => w.groups.map((g) => g.type)))] as MalwareKind[];
@@ -132,8 +142,9 @@ export class App {
     this.show(h('div', { class: 'screen overlay' },
       h('div', { class: 'panel-card brief-card' },
         h('div', { class: 'col' },
-          h('div', { class: 'eyebrow' }, `Sector ${level.sector}`),
+          h('div', { class: 'maps' }, ...LEVELS.map((l) => this.mapTile(l, l === level))),
           h('h2', {}, level.name),
+          level.brief ? h('p', { class: 'about' }, level.brief) : null,
           h('div', { class: 'facts' },
             h('span', {}, h('b', {}, String(level.waves.length)), ' waves'),
             h('span', {}, h('b', {}, String(level.integrity)), ' integrity'),
@@ -145,8 +156,8 @@ export class App {
         h('div', { class: 'col' },
           h('div', { class: 'eyebrow' }, 'Briefing'),
           h('ul', { class: 'howto' },
-            h('li', {}, 'Drag defenses onto the grid. Traffic paths around them, so walls make the route longer.'),
-            h('li', {}, "You can't seal the route completely. A blocked spot shows red."),
+            h('li', {}, 'Drag defenses onto the grid. The number by the ghost is how much of the route that spot covers.'),
+            h('li', {}, 'Traffic keeps to its route, and nothing can be built on it. A blocked spot shows red.'),
             h('li', {}, 'Ice-blue packets are yours: they pay bits when they reach the Core in time. Slow them too much and they time out.'),
             h('li', {}, 'Tap a defense to upgrade, retarget or sell it. Selling is a full refund until the next wave.'),
           ),

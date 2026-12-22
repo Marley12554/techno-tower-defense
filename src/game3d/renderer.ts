@@ -312,14 +312,19 @@ export class Renderer {
     if (this.frameNo % 3 === 0) this.gl.shadowMap.needsUpdate = true;
     this.gl.info.reset();
     if (!this.blind) this.composer.render();
-    this.tokens.draw(realDt, this.note(view));
+    this.tokens.draw(realDt, this.note(sim, view));
   }
 
-  private note(view: View): { x: number; y: number; text: string; tone: 'ok' | 'bad' } | null {
+  private note(sim: Sim, view: View): { x: number; y: number; text: string; tone: 'ok' | 'bad' } | null {
     const g = view.ghost; if (!g?.cell || !g.check) return null;
     const [x, y] = this.project(g.cell[0] + 0.5, 1.25, g.cell[1] + 0.5), c = g.check;
     if (!c.ok) return { x, y, text: c.reason, tone: 'bad' };
     if (!c.delta && c.routes && this.board && this.board.differs(c.routes)) return { x, y, text: 'New route, same length', tone: 'ok' };
+    if (sim.board.fixed) { // what matters on a fixed route is how much of it this spot reaches
+      const s = TOWERS[g.kind].base, b = sim.board; let n = 0;
+      for (const r of sim.routes) for (const q of r) { const d = Math.hypot(b.cx(q) - g.cell[0], b.cy(q) - g.cell[1]); if (d <= s.range && d >= s.minRange) n++; }
+      return { x, y, text: `Covers ${n}`, tone: 'ok' };
+    }
     return { x, y, text: c.delta ? `Route ${c.delta > 0 ? '+' : ''}${c.delta}` : 'Route unchanged', tone: 'ok' };
   }
 
