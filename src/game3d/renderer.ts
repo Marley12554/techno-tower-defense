@@ -64,6 +64,10 @@ export class Renderer {
   private center: [number, number] = [9, 5];
   /** Menus: the board alone, no room kept for the console. */
   wide = false;
+  /** Title: a low, close camera on one spot (world x, z), `rows` of board tall, the spot at `at` of the screen's width. */
+  hero: { x: number; z: number; rows: number; at: number; elev: number } | null = null;
+  /** The canvas changed size on screen since the last layout. */
+  private stale = false;
   private icons = new Map<string, string>();
   private atmo: HTMLElement;
 
@@ -84,7 +88,9 @@ export class Renderer {
     const over = document.createElement('canvas'); over.id = 'over'; canvas.after(over);
     this.tokens = new Tokens(over);
     this.atmo = document.createElement('div'); this.atmo.id = 'atmo'; over.after(this.atmo);
-    this.L = computeLayout(18, 10, ELEV);
+    this.L = computeLayout(18, 10, ELEV, false, canvas);
+    const stale = () => { this.stale = true; };
+    new ResizeObserver(stale).observe(canvas); window.addEventListener('orientationchange', stale);
   }
 
   private lights(): void {
@@ -101,9 +107,10 @@ export class Renderer {
   /* --------------------------------------------------------------- layout */
 
   resize(sim: Sim): void {
+    this.stale = false;
     const b = sim.board;
     if (!this.board || this.board.b !== b) this.load(sim);
-    const L = (this.L = computeLayout(b.cols, b.rows, ELEV, this.wide));
+    const L = (this.L = computeLayout(b.cols, b.rows, ELEV, this.wide, this.canvas));
     this.center = [b.cols / 2, b.rows / 2];
     this.size();
     this.tokens.resize(L.w, L.h);
@@ -119,11 +126,12 @@ export class Renderer {
     this.place(0, 0);
   }
   private place(sx: number, sy: number): void {
-    const L = this.L, c = this.camera, e = this.intro, z = L.cell * (1 + 1.3 * e * e), D = 30;
-    const [cx, cz] = this.center, bx = this.board ? cx + (this.board.coreX - cx) * e * e : cx, bz = this.board ? cz + (this.board.coreZ - cz) * e * e : cz;
-    c.position.set(bx, Math.sin(ELEV) * D, bz + Math.cos(ELEV) * D); c.lookAt(bx, 0, bz);
+    const L = this.L, c = this.camera, H = this.hero, e = this.intro, D = 30, el = H ? H.elev : ELEV;
+    const z = H ? L.h / (H.rows * Math.sin(el)) : L.cell * (1 + 1.3 * e * e), mx = H ? L.w * H.at : L.mx, my = H ? L.h * 0.54 : L.my;
+    const [cx, cz] = this.center, bx = H ? H.x : this.board ? cx + (this.board.coreX - cx) * e * e : cx, bz = H ? H.z : this.board ? cz + (this.board.coreZ - cz) * e * e : cz;
+    c.position.set(bx, Math.sin(el) * D, bz + Math.cos(el) * D); c.lookAt(bx, 0, bz);
     c.position.addScaledVector(_v.setFromMatrixColumn(c.matrix, 0), sx).addScaledVector(_w.setFromMatrixColumn(c.matrix, 1), sy);
-    Object.assign(c, { left: -L.mx / z, right: (L.w - L.mx) / z, top: L.my / z, bottom: -(L.h - L.my) / z });
+    Object.assign(c, { left: -mx / z, right: (L.w - mx) / z, top: my / z, bottom: -(L.h - my) / z });
     c.updateProjectionMatrix(); c.updateMatrixWorld();
   }
 
@@ -277,6 +285,7 @@ export class Renderer {
     this.now += dt; this.frameNo++;
     const B = this.batch, t = this.now;
     this.flash *= Math.exp(-dt * 2.2); B.gain = 1 / (1 + 0.55 * Math.max(0, this.flash - 0.9));
+    if (this.stale) this.resize(sim);
     if (this.intro > 0) this.intro = Math.max(0, this.intro - realDt / 1.5);
     this.packets.update(sim, dt, t, this.shots, B);
 

@@ -97,9 +97,9 @@ export function showCompromised(o: CompromisedOpts): () => void {
   const cv = root.querySelector('canvas')!;
   const g = cv.getContext('2d')!;
   let W = 0, H = 0, img: ImageData | null = null;
-  const size = () => { W = Math.ceil(innerWidth / 3); H = Math.ceil(innerHeight / 3); cv.width = W; cv.height = H; img = g.createImageData(W, H); };
+  const size = () => { W = Math.ceil((cv.clientWidth || innerWidth) / 3); H = Math.ceil((cv.clientHeight || innerHeight) / 3); cv.width = W; cv.height = H; img = g.createImageData(W, H); };
   size();
-  addEventListener('resize', size);
+  const ro = new ResizeObserver(size); ro.observe(cv);
   const t0 = performance.now();
   let raf = 0;
   const draw = (now: number) => {
@@ -160,7 +160,7 @@ export function showCompromised(o: CompromisedOpts): () => void {
   typeInto(root.querySelector('.cmp-d1')!, '<span class="cmp-err">CORE · DC-01</span> · INTEGRITY 0%', 'CORE · DC-01 · INTEGRITY 0%', 1400);
   typeInto(root.querySelector('.cmp-d2')!, `BREACH VECTOR · <span class="cmp-err">${o.vector}</span>`, `BREACH VECTOR · ${o.vector}`, 1400 + 28 * 18);
 
-  const close = () => { cancelAnimationFrame(raf); timers.forEach(clearTimeout); removeEventListener('resize', size); root.remove(); };
+  const close = () => { cancelAnimationFrame(raf); timers.forEach(clearTimeout); ro.disconnect(); root.remove(); };
   root.querySelector('[data-a=retry]')!.addEventListener('click', () => { close(); o.onRetry(); });
   root.querySelector('[data-a=menu]')!.addEventListener('click', () => { close(); o.onMenu(); });
   return close;

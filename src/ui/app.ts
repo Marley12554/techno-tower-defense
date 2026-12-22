@@ -1,6 +1,7 @@
 /** Screens: title, map briefing, pause, results. The canvas behind them is always live. */
 import type { Sim } from '../game/sim';
 import { LEVELS } from '../game/levels';
+import { HERO } from './hero';
 import { MALWARE } from '../game/data';
 import type { LevelData, MalwareKind } from '../game/types';
 import { Renderer } from '../game3d/renderer';
@@ -72,7 +73,7 @@ export class App {
 
   private demo(): void {
     this.stopPlay();
-    this.play = new Play(this.renderer, this.hud, this.level, null, null, true);
+    this.play = new Play(this.renderer, this.hud, HERO, null, null, true);
   }
 
   private btn(label: string, cls: string, fn: () => void): HTMLButtonElement {
@@ -100,11 +101,9 @@ export class App {
       h('div', { class: 'logo', 'data-text': 'TECHNO' },
         h('span', { class: 'l1', 'data-text': 'TECHNO' }, 'TECHNO'),
         h('span', { class: 'l2' }, 'TOWER DEFENSE')),
-      h('p', { class: 'tag' }, 'Malware is inbound. Defend the Core.'),
       h('div', { class: 'row' },
         this.btn('Play', 'primary big', () => { this.goFullscreen(); this.wipe(() => this.brief(this.level)); })),
-      h('div', { class: 'row' }, this.soundToggle()),
-      h('div', { class: 'foot' }, 'No ads · No timers · No paywalls'),
+      this.soundToggle(),
     ));
   }
 

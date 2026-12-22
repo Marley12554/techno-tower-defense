@@ -2,7 +2,7 @@
 import { Runner } from '@engine/index';
 import { DT, Sim, type Malware, type Tower } from '../game/sim';
 import { TOWERS, TOWER_ORDER } from '../game/data';
-import { Bot } from '../game/bot';
+import { HeroDirector } from './hero';
 import type { LevelData, TowerKind } from '../game/types';
 import { Renderer, type Ghost, type View } from '../game3d/renderer';
 import { modelKey } from '../game3d/models';
@@ -47,7 +47,7 @@ export class Play {
   private drag: Drag | null = null;
   private armed: TowerKind | null = null;
   private lastSnapCell = '';
-  private bot: Bot | null = null;
+  private bot: HeroDirector | null = null;
   private frames = 0;
   private canvasDown: { id: number; x: number; y: number; touch: boolean } | null = null;
   private disposers: (() => void)[] = [];
@@ -63,10 +63,11 @@ export class Play {
     this.sim = new Sim(level, demo ? 7 : (Date.now() & 0xffff) + 1);
     this.runner = new Runner(() => this.tick(), { dt: DT, budgetMs: 12, maxStepsPerFrame: 8 });
     renderer.wide = demo;
+    renderer.hero = demo ? { x: 11, z: 5.75, rows: 8, at: 0.7, elev: 0.66 } : null;
     renderer.resize(this.sim);
     renderer.sound = demo ? null : getSound();
     if (demo) {
-      this.bot = new Bot();
+      this.bot = new HeroDirector();
     } else {
       this.hud = new Hud(root, this.sim, {
         menu: () => this.requestPause(),
@@ -119,15 +120,9 @@ export class Play {
     this.on(cv, 'contextmenu', (e) => { e.preventDefault(); this.disarm(); this.select(null); });
     this.on(cv, 'pointerleave', () => { this.view.hoverCell = null; this.view.hoverTower = null; if (!this.drag && this.armed) this.view.ghost = null; });
     this.on(window, 'keydown', (e) => this.key(e));
-    this.on(window, 'resize', () => this.resize());
-    this.on(window, 'orientationchange', () => this.resize());
     const vis = () => { if (document.hidden && !this.ended) this.requestPause(); };
     document.addEventListener('visibilitychange', vis);
     this.disposers.push(() => document.removeEventListener('visibilitychange', vis));
-  }
-
-  private resize(): void {
-    this.renderer.resize(this.sim);
   }
 
   /** Touch drags hold the ghost above the finger so it stays visible. */
@@ -502,7 +497,7 @@ export class Play {
   private restartDemo(): void {
     const s = new Sim(this.sim.level, ((Math.random() * 1e6) | 0) + 1);
     (this as { sim: Sim }).sim = s;
-    this.bot = new Bot();
+    this.bot = new HeroDirector();
     this.endAt = 0;
     this.renderer.resize(s);
   }

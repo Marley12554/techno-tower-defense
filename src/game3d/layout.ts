@@ -27,8 +27,9 @@ export function safeInsets(): Layout['safe'] {
   return { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
 }
 
-export function computeLayout(cols: number, rows: number, elev: number, wide = false): Layout {
-  const w = window.innerWidth, h = window.innerHeight, small = h < 500, safe = safeInsets();
+/** `box` is the canvas: its real size on screen. The window's own numbers lag behind on iOS when the phone turns. */
+export function computeLayout(cols: number, rows: number, elev: number, wide: boolean, box: HTMLElement): Layout {
+  const w = box.clientWidth || window.innerWidth, h = box.clientHeight || window.innerHeight, small = h < 500, safe = safeInsets();
   const panel = wide ? safe.r : (small ? 178 : 236) + safe.r, top = (wide ? 0 : small ? 40 : 52) + safe.t;
   document.documentElement.style.setProperty('--pw', `${panel}px`);
   const pad = small ? 4 : 14, ax = safe.l + pad, aw = w - panel - ax - pad, ah = h - top - safe.b - pad;
