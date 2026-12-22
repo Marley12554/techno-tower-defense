@@ -84,6 +84,13 @@ export class Renderer {
     this.composer = new EffectComposer(gl, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.5, 0.32, 0.95);
+    // Bloom blurs across the whole picture, so one bad pixel (NaN, infinite, or such a pixel filtered into a huge number) would take the board with it: drop them here.
+    // Tested on the bits, because GPU compilers may optimize isnan() away.
+    const hp = this.bloom.materialHighPassFilter as THREE.ShaderMaterial, tap = 'vec4 texel = texture2D( tDiffuse, vUv );';
+    if (!hp.fragmentShader.includes(tap)) console.warn('bloom guard not applied');
+    hp.fragmentShader = hp.fragmentShader.replace(tap, `${tap}
+      uvec3 bits = floatBitsToUint( texel.rgb ) & 0x7f800000u;
+      if ( any( equal( bits, uvec3( 0x7f800000u ) ) ) || any( greaterThan( texel.rgb, vec3( 1000.0 ) ) ) ) texel = vec4( 0.0 );`);
     this.composer.addPass(this.bloom); this.composer.addPass(new OutputPass());
     const over = document.createElement('canvas'); over.id = 'over'; canvas.after(over);
     this.tokens = new Tokens(over);

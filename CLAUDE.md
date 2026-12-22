@@ -151,6 +151,8 @@ The level JSON format and a heuristic bot were started early because they were c
 
 `npm run tune -- [levelId] [seeds]` plays each map with several bot builds. The bot buys in a fixed order and places for route coverage. Target: mixed builds win with room to spare or barely, Inspectors only and reckless early calling lose. Main knob: `hpGrowth` per level (0.46 / 0.17 / 0.72: long routes give towers more time, so they need more; Dual Uplink splits the defense). Known gaps: Sandbox-only builds win maps 1 (Cluster) and 3 (both branches) and can't start map 2; Inspectors only wins map 2.
 
+**Shaders on phones:** `pow()` of a negative base is NaN on Apple GPUs (0 in the test renderer), and bloom spreads one NaN pixel over the whole board (round 60: the board went black while dragging a tower). Clamp the base of every `pow()`; multisampling pushes interpolated values slightly out of range. The bloom's high-pass drops bad pixels as a safety net.
+
 Performance: sim steps cost ~0.05 ms. Rendering is fill-bound; the renderer lowers its canvas resolution automatically if frames stay slow.
 
 ## Working with the user

@@ -18,7 +18,7 @@ varying vec2 vUv; varying float vH;
 void main() {
   vec3 p = position;
   float h = p.y;
-  float prof = (1.0 - uWaist * exp(-pow((h - uPinch) / 0.1, 2.0))) * mix(1.0, uTaper, h);
+  float prof = (1.0 - uWaist * exp(-((h - uPinch) / 0.1) * ((h - uPinch) / 0.1))) * mix(1.0, uTaper, h);
   p.xz *= uRadius * prof;
   p.y *= uHeight;
   vUv = vec2(atan(position.z, position.x) / 6.28318 + 0.5, h);
@@ -51,7 +51,7 @@ void main() {
   float packet = smoothstep(0.0, 0.12, m) * smoothstep(0.62, 0.42, m);
   float env = mix(1.0, packet, uMeter);
   // let out at the iris, fade into nothing as it rises
-  float fade = smoothstep(0.0, uFadeIn, vUv.y) * pow(1.0 - vUv.y, 0.9);
+  float fade = smoothstep(0.0, uFadeIn, vUv.y) * pow(max(1.0 - vUv.y, 0.0), 0.9);
   vec3 col = uColor * (0.12 + streak * line * 2.0) + uGlint * glint * line * 2.6;
   gl_FragColor = vec4(col * env * fade * uOpacity, 1.0);
 }`;

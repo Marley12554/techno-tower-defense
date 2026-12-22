@@ -23,12 +23,13 @@ export const buildModel = (key: string): Tower3D => buildMerged(key, BUILD[key])
 export const prepareModel = (key: string): void => { prepare(key, BUILD[key]); };
 
 /** A tower's shape as a projection: what the player holds before it's placed. */
+/* The rim's base is clamped: at triangle edges |vN.z| passes 1, and pow() of a negative number is NaN on Apple GPUs. */
 export function hologram(key: string): { root: THREE.Group; color: THREE.Color } {
   const color = new THREE.Color();
   const mat = new THREE.ShaderMaterial({
     uniforms: { uC: { value: color }, uT: { value: 0 } }, transparent: true, depthWrite: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     vertexShader: 'varying vec3 vN; varying float vY; void main() { vN = normalize(normalMatrix * normal); vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: 'uniform vec3 uC; varying vec3 vN; varying float vY; void main() { float f = pow(1.0 - abs(vN.z), 1.6), l = 0.25 + 0.45 * max(vN.y, 0.0); float s = 0.88 + 0.12 * step(0.5, fract(vY * 26.0)); gl_FragColor = vec4(uC * (l * 0.5 + f * 1.15) * s, 0.55); }',
+    fragmentShader: 'uniform vec3 uC; varying vec3 vN; varying float vY; void main() { float f = pow(clamp(1.0 - abs(vN.z), 0.0, 1.0), 1.6), l = 0.25 + 0.45 * max(vN.y, 0.0); float s = 0.88 + 0.12 * step(0.5, fract(vY * 26.0)); gl_FragColor = vec4(uC * (l * 0.5 + f * 1.15) * s, 0.55); }',
   });
   const model = buildModel(key).root, drop: THREE.Object3D[] = [];
   model.traverse((o) => {

@@ -136,7 +136,7 @@ const WAVE_FS = `uniform float uClock; uniform float uLevel; uniform float uSeed
   void main(){
     float x = vUv.x, y = vUv.y, py = fwidth(y);
     float u = x * uBars, pxu = fwidth(u);
-    float pin = pow(sin(3.14159 * x), 0.6);
+    float pin = pow(max(sin(3.14159 * x), 0.0), 0.6);
     vec3 col = wave(u, pxu, y, py, uBars, pin, uClock, uLevel, uSeed, 2.0, 0.5, 0.1);
     if (uLayers > 1.5) { float u2 = x * uBars * 1.37 + 0.31; col += 0.45 * wave(u2, fwidth(u2), y, py, uBars * 1.37, pin, uClock * 1.1, uLevel, uSeed + 4.1, 2.6, 0.0, 0.0); }
     gl_FragColor = vec4(col * uStr, 1.0);
@@ -178,7 +178,7 @@ const SWELL_FS = `uniform float uClock; uniform float uLevel; uniform float uSee
     float s = x * uFlight - uPhase;
     s += q * 0.16 * (sn(ang * 18.0 + uClock * 2.3 + uSeed) - 0.5);
     float f = fract(s);
-    float lead = exp(-pow((f - 0.5) / 0.07, 2.0)), tail = exp(-pow((f - 0.5) / 0.22, 2.0));
+    float lead = exp(-(f - 0.5) * (f - 0.5) / 0.0049), tail = exp(-(f - 0.5) * (f - 0.5) / 0.0484);
     float band = f > 0.5 ? lead : tail;
     float fade = (1.0 - smoothstep(0.72, 1.0, x)) * smoothstep(0.0, 0.08, x) * mix(1.0, 0.65, x);   // dies at the range
     vec3 tint = vec3(0.05, 0.75, 1.0);
