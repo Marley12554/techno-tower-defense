@@ -400,18 +400,21 @@ export class Play {
         const final = e.wave === this.sim.waveCount - 1;
         hud.banner(final ? 'Final wave' : `Wave ${e.wave + 1}`, e.early ? `Called early  +${e.early} bits` : 'Incoming', final ? 'bad' : 'wave');
         getSound().play('wave');
+        getSound().scene('wave', e.wave / Math.max(1, this.sim.waveCount - 1));
         if (e.early) getSound().play('early');
         hud.hideBrief();
         this.coachStep();
       } else if (e.type === 'waveClear') {
         if (e.wave < this.sim.waveCount - 1) hud.banner(`Wave ${e.wave + 1} cleared`, `+${e.bonus} bits`, 'clear');
         getSound().play('clear');
+        if (this.sim.buildPhase) getSound().scene('build');
         const b = this.sim.board, [x, y] = this.renderer.cellCenter(b.coreX, b.coreY);
         for (let k = 0; k < 6; k++) this.renderer.tokens.token(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 30);
         this.maybeBrief();
         this.coachStep();
       } else if (e.type === 'end') {
         getSound().play(e.result === 'win' ? 'win' : 'lose');
+        getSound().scene(e.result === 'win' ? 'won' : 'lost');
         if (e.result === 'win') hud.banner('Core secured', '', 'clear');
       }
     }

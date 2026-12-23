@@ -7,8 +7,8 @@ class Ctx {
   /** iOS: the context comes back interrupted, or claims to run. */
   state = 'running'; currentTime = 0; sampleRate = 100; destination = {}; onstatechange: (() => void) | null = null; resumed = 0; started = 0;
   constructor() { Ctx.made.push(this); }
-  private node(): unknown { const p = { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} }; const n = { threshold: p, ratio: p, gain: p, frequency: p, Q: p, pan: p, connect: (x: unknown) => x, start: () => { this.started++; }, stop() {} }; return n; }
-  createDynamicsCompressor = () => this.node(); createGain = () => this.node(); createOscillator = () => this.node();
+  private node(): unknown { const p = { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} }; const n = { threshold: p, ratio: p, gain: p, frequency: p, Q: p, pan: p, detune: p, delayTime: p, connect: (x: unknown) => x, start: () => { this.started++; }, stop() {} }; return n; }
+  createDynamicsCompressor = () => this.node(); createGain = () => this.node(); createOscillator = () => this.node(); createBiquadFilter = () => this.node(); createDelay = () => this.node(); createBufferSource = () => this.node();
   createBuffer = (_: number, n: number) => ({ getChannelData: () => new Float32Array(n) });
   resume = async () => { this.resumed++; }; suspend = async () => { this.state = 'suspended'; }; close = async () => { this.state = 'closed'; };
 }
@@ -24,19 +24,21 @@ describe('sound after the app was in the background', () => {
     for (const k in on) delete on[k];
     Ctx.made = []; doc.hidden = false;
     vi.stubGlobal('window', { AudioContext: Ctx, addEventListener: doc.addEventListener }); vi.stubGlobal('document', doc);
+    vi.useFakeTimers();
     s = new Sound(); s.watch(); tap();
   });
 
   it('tries to resume on return, and the first tap starts a fresh context that plays', () => {
     const a = Ctx.made[0];
-    a.currentTime = 500; s.play('click'); expect(a.started).toBe(1);
+    a.currentTime = 500; const n = a.started; s.play('click'); expect(a.started).toBe(n + 1);
     hide(true); a.state = 'interrupted'; hide(false);
     expect(a.resumed).toBe(1);
     tap();
     expect(Ctx.made.length).toBe(2);
     expect(a.state).toBe('closed');
+    const n2 = Ctx.made[1].started; expect(n2).toBeGreaterThan(5); // the ambience came back with it
     s.play('click'); // its clock starts at 0 again: the old one's times must not mute it
-    expect(Ctx.made[1].started).toBe(1);
+    expect(Ctx.made[1].started).toBe(n2 + 1);
     tap(); expect(Ctx.made.length).toBe(2);
   });
 

@@ -99,6 +99,7 @@ export class App {
   title(): void {
     void update(); // between maps is the safe moment to pick up a new version
     this.demo();
+    getSound().scene('title');
     this.show(h('div', { class: 'screen title' },
       h('div', { class: 'logo', 'data-text': 'TECHNO' },
         h('span', { class: 'l1', 'data-text': 'TECHNO' }, 'TECHNO'),
@@ -175,6 +176,7 @@ export class App {
   private start(level: LevelData): void {
     this.stopPlay();
     this.show();
+    getSound().scene('build');
     this.handshake(level);
     this.play = new Play(this.renderer, this.hud, level, {
       onEnd: (sim) => this.results(sim),
@@ -187,11 +189,12 @@ export class App {
     const p = this.play;
     if (!p) return;
     p.setPaused(true);
+    getSound().hush(true);
     this.show(h('div', { class: 'screen overlay' },
       h('div', { class: 'panel-card narrow' },
         h('div', { class: 'eyebrow' }, `Sector ${this.level.sector} · wave ${p.sim.waveIndex}/${p.sim.waveCount}`),
         h('h2', {}, 'Paused'),
-        this.btn('Resume', 'primary', () => { this.show(); p.setPaused(false); }),
+        this.btn('Resume', 'primary', () => { this.show(); p.setPaused(false); getSound().hush(false); }),
         this.btn('Restart', 'ghost', () => this.start(this.level)),
         this.soundToggle(),
         this.btn('Quit to menu', 'ghost', () => this.wipe(() => this.title())),

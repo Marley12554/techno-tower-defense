@@ -2,6 +2,8 @@
  * Synth sound effects: short envelopes on oscillators and filtered noise, no
  * audio files. Every sound has a minimum gap so a swarm doesn't become static.
  */
+import { Ambience, type Mood } from './ambience';
+
 type Fn = (a: AudioContext, out: AudioNode, t: number, v: number) => void;
 type Spec = { gap: number; fn: Fn };
 
@@ -11,7 +13,20 @@ export class Sound {
   private comp: DynamicsCompressorNode | null = null;
   noise: AudioBuffer | null = null;
   private last = new Map<string, number>();
-  enabled = true;
+  private on = true;
+  private amb: Ambience | null = null;
+  private mood: Mood = 'title';
+  private depth = 0;
+  private hushed = false;
+
+  get enabled(): boolean { return this.on; }
+  set enabled(v: boolean) { this.on = v; this.level(); }
+
+  /** What the ambience should sound like, and how far into the map it is (0 to 1). Kept until audio is allowed to start. */
+  scene(mood: Mood, depth = 0): void { this.mood = mood; this.depth = depth; this.hushed = false; this.amb?.set(mood, depth); this.level(); }
+  /** Turns the ambience down while the game is paused. */
+  hush(v: boolean): void { this.hushed = v; this.level(); }
+  private level(): void { this.amb?.level(!this.on ? 0 : this.hushed ? 0.45 : 1); }
 
   /** The app was away since this context was made: iOS may never let it sound again, even if it says it's running. */
   private stale = false;
@@ -22,6 +37,7 @@ export class Sound {
     for (const k of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(k, (e) => this.unlock(e), { capture: true });
     document.addEventListener('visibilitychange', () => (document.hidden ? this.sleep() : this.wake()));
     window.addEventListener('pageshow', () => this.wake());
+    setInterval(() => { if (this.amb && this.on && this.ctx?.state === 'running') this.amb.advance(this.ctx.currentTime + 0.9); }, 300);
   }
 
   /** Must run inside a user gesture on iOS. Pass the event, so a context that didn't survive the background can be replaced. */
@@ -61,6 +77,9 @@ export class Sound {
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.amb = new Ambience(ctx, ctx.destination); // past the compressor, so effects don't make it pump
+    this.amb.set(this.mood, this.depth);
+    this.level();
     if (ctx.state !== 'running') void ctx.resume().catch(() => {});
   }
 
