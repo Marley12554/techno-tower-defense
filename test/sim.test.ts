@@ -6,6 +6,8 @@ import { Bot, playOut } from '../src/game/bot';
 import { LEVELS } from '../src/game/levels';
 import type { LevelData } from '../src/game/types';
 
+const BOOT = LEVELS.find((l) => l.id === 'm1')!;
+
 const tiny: LevelData = {
   id: 't', name: 't', sector: '00', startBits: 1000, integrity: 5, hpGrowth: 0, stars: [5, 3],
   grid: [
@@ -60,7 +62,7 @@ describe('placement', () => {
   });
 
   it('rejects components, the Core, spawns and unaffordable towers', () => {
-    const l = LEVELS[0];
+    const l = BOOT;
     const s = new Sim(l);
     expect(s.checkPlacement('inspector', 8, 2).reason).toBe('Infrastructure in the way');
     expect(s.checkPlacement('inspector', 5, 7).reason).toBe("That's the Core");
@@ -96,13 +98,13 @@ describe('placement', () => {
 
 describe('sim', () => {
   it('is deterministic for a seed', () => {
-    const a = playOut(new Sim(LEVELS[0], 3), new Bot());
-    const b = playOut(new Sim(LEVELS[0], 3), new Bot());
+    const a = playOut(new Sim(BOOT, 3), new Bot());
+    const b = playOut(new Sim(BOOT, 3), new Bot());
     expect([a.result, a.integrity, a.bits, a.kills, a.time]).toEqual([b.result, b.integrity, b.bits, b.kills, b.time]);
   });
 
   it('an empty board loses', () => {
-    const s = playOut(new Sim(LEVELS[0], 1), null);
+    const s = playOut(new Sim(BOOT, 1), null);
     expect(s.result).toBe('lose');
   });
 
@@ -144,7 +146,7 @@ function build(s: Sim, kind: Tower['kind'], cx: number, cy: number, ...ups: stri
 
 describe('prebuilt routes', () => {
   it('cross themselves: malware goes straight over and walks the whole loop', () => {
-    const s = new Sim({ ...LEVELS[0], integrity: 99, waves: [{ groups: [{ type: 'worm', count: 1, every: 1 }] }] });
+    const s = new Sim({ ...BOOT, integrity: 99, waves: [{ groups: [{ type: 'worm', count: 1, every: 1 }] }] });
     s.startWave();
     const seen: number[] = [];
     let left = Infinity;
@@ -163,7 +165,7 @@ describe('prebuilt routes', () => {
     expect(seen.length).toBeGreaterThanOrEqual(r.length - 1);
   });
   it('do not move for towers', () => {
-    const s = new Sim(LEVELS[0]);
+    const s = new Sim(BOOT);
     const before = s.routes.map((r) => r.join());
     s.place('inspector', 6, 3);
     expect(s.routes.map((r) => r.join())).toEqual(before);
@@ -325,5 +327,29 @@ describe('player tools', () => {
     expect(s.repairCost()).toBeGreaterThan(c);
     s.startWave(); run(s, 0.5);
     expect(s.repair()).toBe(false);
+  });
+});
+
+describe('range and targeting', () => {
+  // one long straight, towers placed by hand and packets put exactly where the test needs them
+  const lane = () => { const s = new Sim({ ...tiny, grid: ['..............', 'S...........CC', '............CC', '..............'], waves: Array.from({ length: 5 }, () => ({ groups: [{ type: 'worm' as const, count: 1, every: 1 }] })) }); s.bits = 9999; return s; };
+  const put = (s: Sim, x: number, y: number, hp = 1e6) => {
+    s.startWave(); s.step(); const m = s.malware[s.malware.length - 1]; const w = { ...m, id: 1000 + s.malware.length, x, y, ox: 0, oy: 0, lane: 0, from: s.board.idx(Math.floor(x), 1), to: s.board.idx(Math.floor(x) + 1, 1), dir: 0, hp, maxHp: hp };
+    w.dir = s.board.dirOf(w.from, w.to); s.malware.push(w); return w;
+  };
+  it('anything whose body touches the ring is in range, and only something wholly inside the dead zone is safe', () => {
+    const s = lane(), t = s.place('sandbox', 5, 3)!, m = put(s, 5.5, 1.5), at = (d: number) => { m.y = 3.5 - d; return s.inReach(t, m); };
+    const { range, minRange } = t.stats, r = m.def.radius;
+    expect(at(range + r - 0.01)).toBe(true); expect(at(range + r + 0.01)).toBe(false);
+    expect(at(minRange - r + 0.01)).toBe(true); expect(at(minRange - r - 0.01)).toBe(false);
+  });
+  it('First always works on whichever is furthest along, also when it is overtaken', () => {
+    for (const kind of ['inspector', 'sandbox'] as const) {
+      const s = lane(), t = s.place(kind, 5, 3)!, a = put(s, 5.2, 1.5); s.malware = [a];
+      s.step(); expect(t.reading[0]).toBe(a);
+      t.cd = 0.2; // nearly loaded: this is when the Sandbox used to hold on to its old target
+      const b = { ...a, id: 2000, x: 6.4, from: s.board.idx(6, 1), to: s.board.idx(7, 1) }; s.malware.push(b);
+      s.step(); expect(t.reading[0]).toBe(b);
+    }
   });
 });

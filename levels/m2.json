@@ -1,11 +1,11 @@
 {
   "id": "m2",
   "name": "Dual Uplink",
-  "sector": "02",
+  "sector": "01",
   "brief": "Two routes at once. The middle reaches both only where they swing in; the pockets reach one.",
-  "startBits": 180,
+  "startBits": 220,
   "integrity": 20,
-  "hpGrowth": 0.21,
+  "hpGrowth": 0.18,
   "stars": [20, 12],
   "latency": 2.2,
   "grid": [

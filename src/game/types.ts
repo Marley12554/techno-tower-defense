@@ -6,9 +6,9 @@ export type MalwareKind = 'worm' | 'spyware' | 'trojan' | 'packet';
 export type Targeting = 'first' | 'last' | 'strong' | 'close';
 
 export interface TowerStats {
-  /** Reach in cells, measured center to center. */
+  /** Reach in cells from the tower's center. Anything whose body touches it is in range. */
   range: number;
-  /** Sandbox dead zone: can't target malware closer than this. */
+  /** Sandbox dead zone: can't target malware entirely inside this. */
   minRange: number;
   damage: number;
   /** Reads or shots per second. 0 for towers that don't shoot. */

@@ -20,7 +20,7 @@ const f1 = (v: number) => (Math.round(v * 10) / 10).toString(), pct = (v: number
 const ROWS: Record<string, Row[]> = {
   inspector: [['Damage', (s) => s.damage, f1], ['Reads/s', (s) => s.rate, f1], ['Range', (s) => s.range, f1], ['Targets', (s) => s.targets, (v) => (v > 20 ? 'All, split' : String(v))]],
   jammer: [['Slow', (s) => s.slow, pct], ['Range', (s) => s.range, f1], ['Exposed', (s) => s.amp, (v) => (v > 1 ? `+${Math.round((v - 1) * 100)}%` : 'No')], ['Grind', (s) => s.grind, (v) => (v ? `To ${pct(v)}` : 'No')]],
-  sandbox: [['Damage', (s) => s.damage, f1], ['Cells', (s) => Math.max(1, s.cells) * Math.max(1, s.salvos), String], ['Range', (s) => s.range, f1], ['Reload', (s) => 1 / s.rate, (v) => `${f1(v)}s`], ['Blast', (s) => s.splash, (v) => (v ? f1(v) : 'One target')]],
+  sandbox: [['Damage', (s) => s.damage, f1], ['Cells', (s) => Math.max(1, s.cells) * Math.max(1, s.salvos), String], ['Range', (s) => s.range, f1], ['Reload', (s) => 1 / s.rate, (v) => `${f1(v)}s`], ['Blast', (s) => s.splash, (v) => (v ? f1(v) : 'One target')], ['Min', (s) => s.minRange, f1]],
 };
 
 export class AssetPanel {
@@ -81,7 +81,7 @@ export class AssetPanel {
     const p = this.previewId ? statsFor(t.kind, [...t.path, this.previewId]) : null;
     this.hooks.preview(p);
     this.stats.replaceChildren(...ROWS[t.kind].map(([label, val, f]) => {
-      const a = val(t.stats), b = p ? val(p) : a, up = label === 'Reload' ? b < a : b > a;
+      const a = val(t.stats), b = p ? val(p) : a, up = label === 'Reload' || label === 'Min' ? b < a : b > a;
       return h('div', { class: 'inset' }, h('span', {}, label), Math.abs(b - a) > 1e-9 ? h('b', { class: up ? 'up' : 'down' }, f(b)) : h('b', {}, f(a)));
     }));
     for (const [id, el] of this.ups) el.classList.toggle('on', id === this.previewId);

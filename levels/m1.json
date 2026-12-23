@@ -1,7 +1,7 @@
 {
   "id": "m1",
   "name": "Boot Sector",
-  "sector": "01",
+  "sector": "02",
   "brief": "The route loops back over itself. What covers the crossing fires twice.",
   "startBits": 180,
   "integrity": 20,

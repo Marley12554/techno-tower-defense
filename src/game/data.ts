@@ -67,20 +67,20 @@ export const TOWER_ORDER: TowerKind[] = ['inspector', 'jammer', 'sandbox'];
 
 export const MALWARE: Record<MalwareKind, MalwareDef> = {
   worm: {
-    kind: 'worm', name: 'Worm', blurb: 'Weak alone, comes in swarms.',
-    hp: 16, speed: 1.5, reward: 2, leak: 1, steal: 0, burst: null, radius: 0.2, layers: 2,
+    kind: 'worm', name: 'Worm', blurb: 'Weak alone, comes in swarms. Drops a segment for every layer it loses.',
+    hp: 16, speed: 1.5, reward: 2, leak: 1, steal: 0, burst: null, radius: 0.2, layers: 3,
   },
   spyware: {
     kind: 'spyware', name: 'Spyware', blurb: 'Very fast. Steals bits if it gets through.',
     hp: 12, speed: 3, reward: 4, leak: 1, steal: 12, burst: null, radius: 0.2, layers: 2,
   },
   trojan: {
-    kind: 'trojan', name: 'Trojan', blurb: 'Travels disguised as a normal packet: look for the hairline red seam. Activates halfway, and bursts into worms when killed.',
+    kind: 'trojan', name: 'Trojan', blurb: 'Disguised as one of your blue packets: look for the red seam. Activates halfway, then sheds five layers from dark red armor to pale yellow core, and bursts into worms.',
     hp: 230, speed: 0.75, reward: 8, leak: 4, steal: 0,
-    burst: { kind: 'worm', count: 5, hpMul: 0.6, reward: 1 }, radius: 0.32, layers: 4,
+    burst: { kind: 'worm', count: 5, hpMul: 0.6, reward: 1 }, radius: 0.32, layers: 5,
   },
   packet: {
-    kind: 'packet', name: 'Packet', blurb: "Legitimate traffic. Your towers never hurt it. Delivered in time it pays bits; too slow and it times out.",
+    kind: 'packet', name: 'Packet', blurb: "The round blue ones are yours, so towers never shoot them. Delivered in time it pays bits; too slow and it times out.",
     hp: 1, speed: 1.25, reward: 9, leak: 0, steal: 0, burst: null, radius: 0.2, layers: 1,
   },
 };

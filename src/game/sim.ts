@@ -649,10 +649,11 @@ export class Sim {
     return Array.from({ length: n }, (_, k) => at(f + (k - (n - 1) / 2) * gap));
   }
 
+  /** One rule for every tower: if any part of its body is inside the drawn range (and outside a dead zone), it's in reach. */
   inReach(t: Tower, m: Malware): boolean {
     const dx = m.x + m.ox - (t.cx + 0.5), dy = m.y + m.oy - (t.cy + 0.5), d2 = dx * dx + dy * dy;
     const rr = t.stats.range + m.def.radius;
-    return d2 <= rr * rr && d2 >= t.stats.minRange * t.stats.minRange;
+    return d2 <= rr * rr && d2 >= Math.max(0, t.stats.minRange - m.def.radius) ** 2;
   }
 
   /** Everything `ok` in reach, best first by the tower's targeting. */
@@ -714,11 +715,15 @@ export class Sim {
     const s = t.stats;
     t.cd = Math.max(0, t.cd - DT);
     if (t.volley > 0) t.volleyT -= DT;
-    // stick with a target while it stays in reach, unless the player picked another
+    // It takes the best target for its setting, also when something passes the one it was on. A lead has to be clear, so
+    // two side by side don't swing the turret back and forth, and a load that has started firing finishes on its target.
     let m: Malware | null = t.reading[0] ?? null;
     if (m && (!this.hostile(m) || !this.inReach(t, m))) m = null;
     if (t.focus && !t.focus.friendly) m = t.focus;
-    else if (!m || (t.cd > 0.4 && t.volley === 0)) m = this.inRange(t, (q) => this.hostile(q))[0] ?? null;
+    else if (!m || t.volley === 0) {
+      const best = this.inRange(t, (q) => this.hostile(q))[0] ?? null, ordered = t.targeting === 'first' || t.targeting === 'last';
+      if (!m || !best || t.cd > 0.4 || (ordered && Math.abs(this.remaining(best) - this.remaining(m)) > 0.2)) m = best;
+    }
     t.reading = m ? [m] : [];
     const cx = t.cx + 0.5, cy = t.cy + 0.5;
     if (!m) {

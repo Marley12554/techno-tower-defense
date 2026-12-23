@@ -20,7 +20,7 @@ import type { Tower3D } from '../render3d/core';
 import type { Blockout } from '../render3d/blockouts';
 import type { Sound } from '../ui/audio';
 import { Board3D } from './board3d';
-import { Packets } from './packets';
+import { FLY, Packets } from './packets';
 import { Tokens } from './tokens';
 import { MODELS, buildModel, hologram, modelKey, prepareModel } from './models';
 import { computeLayout, type Layout } from './layout';
@@ -219,7 +219,7 @@ export class Renderer {
       case 'seal': {
         this.flash += e.kind === 'small' || e.kind === 'mine' ? 0.35 : 1;
         const dir = e.m && e.kind === 'rail' ? _w.copy(this.at(e.m)).sub(_v.set(e.tower.cx + 0.5, 0.3, e.tower.cy + 0.5)).normalize().clone() : undefined;
-        const p = new THREE.Vector3(e.x, 0.27, e.y), late = e.tower.path.includes('r2');
+        const p = new THREE.Vector3(e.x, FLY, e.y + (e.kind === 'rail' ? this.packets.lean : 0)), late = e.tower.path.includes('r2');
         if (e.kind === 'rupture') { S.add(0.2, () => {}, () => S.rupture(p, e.r)); setTimeout(() => this.sound?.play('rupture', { pan: this.pan(e.x), rate: 1.25 - 0.35 * Math.min(1, e.r) }), 200); } else { S.seal(p, e.r, e.kind, dir, late); snd?.play(e.kind === 'small' || e.kind === 'mine' ? 'sealSmall' : 'seal', { pan: this.pan(e.x), rate: e.kind === 'rail' ? 1.2 : 1 }); }
         break;
       }
@@ -300,6 +300,7 @@ export class Renderer {
     this.flash *= Math.exp(-dt * 2.2); B.gain = 1 / (1 + 0.55 * Math.max(0, this.flash - 0.9));
     if (this.stale) this.resize(sim);
     if (this.intro > 0) this.intro = Math.max(0, this.intro - realDt / 1.5);
+    this.packets.lean = FLY / Math.tan(this.hero ? this.hero.elev : ELEV);
     this.packets.update(sim, dt, t, this.shots, B);
 
     for (const tw of sim.towers) {
@@ -308,7 +309,7 @@ export class Renderer {
       let ts: THREE.Vector3[] = [];
       if (tw.kind === 'sandbox') this.drive(v, dt);
       else if (tw.kind === 'inspector') ts = tw.reading.map((m) => this.at(m));
-      else { M.range = tw.stats.range / fitOf(v.key); const r2 = tw.stats.range ** 2; for (const m of sim.malware) { const p = this.at(m); if ((p.x - x) ** 2 + (p.z - z) ** 2 <= r2) ts.push(p); } }
+      else { M.range = tw.stats.range / fitOf(v.key); for (const m of sim.malware) if (sim.inReach(tw, m)) ts.push(this.packets.ground(m)); }
       if (dt > 0) M.update(dt, t, ts);
       v.fired = false;
       if (tw.kind === 'sandbox' && tw.reading.length && dt > 0 && tw.volley <= 0) { // the charge gathering at the muzzle
@@ -345,7 +346,7 @@ export class Renderer {
     if (!c.delta && c.routes && this.board && this.board.differs(c.routes)) return { x, y, text: 'New route, same length', tone: 'ok' };
     if (sim.board.fixed) { // what matters on a fixed route is how much of it this spot reaches
       const s = TOWERS[g.kind].base, b = sim.board; let n = 0;
-      for (const r of sim.routes) for (const q of r) { const d = Math.hypot(b.cx(q) - g.cell[0], b.cy(q) - g.cell[1]); if (d <= s.range && d >= s.minRange) n++; }
+      for (const r of sim.routes) for (const q of r) { const d = Math.hypot(b.cx(q) - g.cell[0], b.cy(q) - g.cell[1]); if (d <= s.range + 0.2 && d >= s.minRange - 0.2) n++; }
       return { x, y, text: `Covers ${n}`, tone: 'ok' };
     }
     return { x, y, text: c.delta ? `Route ${c.delta > 0 ? '+' : ''}${c.delta}` : 'Route unchanged', tone: 'ok' };
@@ -405,7 +406,7 @@ export class Renderer {
     let y = 0.42, r = 0.68;
     const malware = ['worm', 'spyware', 'trojan', 'packet'].includes(key);
     const pk = malware ? new Packets() : null;
-    if (pk) { pk.sample(key as MalwareKind); S.add(pk.group); y = 0.27; r = key === 'trojan' ? 0.33 : key === 'packet' ? 0.2 : 0.21; } else {
+    if (pk) { pk.sample(key as MalwareKind); S.add(pk.group); y = FLY; r = { trojan: 0.43, packet: 0.2, worm: 0.33, spyware: 0.3 }[key as MalwareKind]; } else {
       const m = buildModel(key); m.root.rotation.y = 0;
       for (let i = 0; i < 40; i++) m.update(1 / 20, i / 20, []);
       m.root.traverse((o) => { const q = (o as THREE.Mesh).material as THREE.Material | undefined; if (q && !Array.isArray(q) && q.type === 'ShaderMaterial' && key.startsWith('jammer')) o.visible = false; });

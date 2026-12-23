@@ -159,7 +159,7 @@ export class App {
           h('ul', { class: 'howto' },
             h('li', {}, 'Drag defenses onto the grid. The number by the ghost is how much of the route that spot covers.'),
             h('li', {}, 'Traffic keeps to its route, and nothing can be built on it. A blocked spot shows red.'),
-            h('li', {}, 'Ice-blue packets are yours: they pay bits when they reach the Core in time. Slow them too much and they time out.'),
+            h('li', {}, 'Round blue packets are yours, so towers leave them alone: they pay bits when they reach the Core in time. Slow them too much and they time out.'),
             h('li', {}, 'Tap a defense to upgrade, retarget or sell it. Selling is a full refund until the next wave.'),
           ),
           h('div', { class: 'row end' },
