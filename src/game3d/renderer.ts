@@ -31,6 +31,9 @@ export interface View { selected: Tower | null; preview: TowerStats | null; hove
   carrying?: TowerKind | null }
 
 const ELEV = THREE.MathUtils.degToRad(50);
+/** The victory: seconds of slow motion, when the Core lets go, and the notes the defenses answer with. */
+const SLOW = 0.55, BLAST = 1.15, SCALE = [1, 1.122, 1.26, 1.5, 1.682, 2, 2.245, 2.52, 3];
+interface Finale { t: number; lit: Set<Tower>; out: boolean }
 export const COLOR: Record<TowerKind, THREE.Color> = { inspector: ROLE.dmg, jammer: JAMMER_COL, sandbox: ROLE.area };
 const ICE = ROLE.ice, HOT = ROLE.hot;
 
@@ -140,7 +143,7 @@ export class Renderer {
   }
   private place(sx: number, sy: number): void {
     const L = this.L, c = this.camera, H = this.hero, e = this.intro, D = 30, el = H ? H.elev : ELEV;
-    const z = H ? L.h / (H.rows * Math.sin(el)) : L.cell * (1 + 1.3 * e * e), mx = H ? L.w * H.at : L.mx, my = H ? L.h * 0.54 : L.my;
+    const z = H ? L.h / (H.rows * Math.sin(el)) : L.cell * (1 + 1.3 * e * e) * (1 + this.push), mx = H ? L.w * H.at : L.mx, my = H ? L.h * 0.54 : L.my;
     const [cx, cz] = this.center, bx = H ? H.x : this.board ? cx + (this.board.coreX - cx) * e * e : cx, bz = H ? H.z : this.board ? cz + (this.board.coreZ - cz) * e * e : cz;
     c.position.set(bx, Math.sin(el) * D, bz + Math.cos(el) * D); c.lookAt(bx, 0, bz);
     c.position.addScaledVector(_v.setFromMatrixColumn(c.matrix, 0), sx).addScaledVector(_w.setFromMatrixColumn(c.matrix, 1), sy);
@@ -170,6 +173,7 @@ export class Renderer {
   /* ----------------------------------------------------------------- map */
 
   private load(sim: Sim): void {
+    this.fin = null; this.push = 0;
     if (this.board) { this.scene.remove(this.board.root); this.board.dispose(); }
     for (const v of this.towers.values()) this.scene.remove(v.model.root);
     for (const g of this.gone) this.scene.remove(g.root);
@@ -291,7 +295,8 @@ export class Renderer {
   }
 
   draw(sim: Sim, view: View, realDt: number, paused: boolean, speed = 1): void {
-    const dt = paused ? 0 : realDt * speed; // effects run on game time, so they stay in step with the simulation at 2x
+    const F = this.fin; if (F && !paused) F.t += realDt;
+    const dt = paused ? 0 : realDt * (F ? (F.t < SLOW ? 0.2 : 1) : speed); // effects run on game time, so they stay in step with the simulation at 2x
     this.now += dt; this.frameNo++;
     const B = this.batch, t = this.now;
     this.flash *= Math.exp(-dt * 2.2); B.gain = 1 / (1 + 0.55 * Math.max(0, this.flash - 0.9));
@@ -326,6 +331,7 @@ export class Renderer {
     for (const m of sim.mines) this.shots.mine(m.x, m.y, m.r, m.age, m.life / Math.max(0.01, m.life + m.age), m.id);
 
     this.marks(sim, view, t);
+    if (F) this.finale(sim, F);
     this.board!.update(realDt * (paused ? 0.15 : 1), t, { busy: sim.malware.length > 0, integrity: sim.integrity / sim.maxIntegrity, dimRoute: !!view.ghost?.check?.routes }, B);
     this.shots.update(dt);
     B.flush(t);
@@ -334,6 +340,52 @@ export class Renderer {
     this.gl.info.reset();
     if (!this.blind) this.composer.render();
     this.tokens.draw(realDt, this.note(sim, view));
+  }
+
+  /** What's on screen, board and tokens, as a flat picture. Call right after `draw`, before the browser clears the canvas. */
+  picture(): HTMLCanvasElement {
+    const k = Math.min(1, 1.6 * innerWidth / this.canvas.width), c = document.createElement('canvas'), g = c.getContext('2d')!;
+    c.width = Math.max(1, Math.round(this.canvas.width * k)); c.height = Math.max(1, Math.round(this.canvas.height * k));
+    for (const s of [this.canvas, this.tokens.canvas]) g.drawImage(s, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  /**
+   * Winning: the last kill plays in slow motion, every defense pours what it has into the Core, and the Core lets it go as
+   * one wave across the board. It turns the routes from red to ice and lights each defense as it reaches it. One swell of
+   * light; nothing repeats.
+   */
+  victory(): void { this.fin = { t: 0, lit: new Set(), out: false }; }
+  private fin: Finale | null = null;
+  private push = 0;
+  private finale(sim: Sim, F: Finale): void {
+    const B = this.batch, S = this.shots, b = this.board!, x = b.coreX, z = b.coreZ, s = F.t - BLAST, smooth = (k: number) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
+    this.push = 0.07 * (s < 0 ? smooth(F.t / BLAST) : 1 - smooth(s / 0.7));
+    if (s < 0) {
+      const u = (F.t - SLOW) / (BLAST - SLOW); if (u < 0) return;
+      b.feedCore();
+      for (const t of sim.towers) { // out along the board, tower to Core
+        _v.set(t.cx + 0.5, 0.12, t.cy + 0.5); _w.set(x, 0.5, z); const from = _v.clone().lerp(_w, smooth(u * 1.5 - 0.5)), to = _v.clone().lerp(_w, smooth(u * 1.5));
+        B.line(from, to, 0.035, COLOR[t.kind], 2.2, 0.9);
+      }
+      for (let i = 0; i < 3; i++) { const q = (u * 1.4 + i / 3) % 1; B.mark(x, z, 0.8 + 3.4 * (1 - q), 0.05, MARK.ring, ROLE.dmg, 1.1 * q * u, 0.03); }
+      return;
+    }
+    if (!F.out) { F.out = true; this.flash += 0.6; S.shake = 0.1; _v.set(x, 0.9, z); S.shards(_v, 70, 5, 0.04, ICE, 2); S.shards(_v, 30, 3, 0.03, ROLE.dmg, 1.8); }
+    const r = 0.8 + s * 9.5, far = Math.max(0, 1 - r / 19);
+    b.win(r);
+    if (far > 0) { B.mark(x, z, r, 0.16 / r, MARK.band, ICE, 2.6 * far, 0.05); for (let i = 1; i < 18; i++) B.mark(x, z, Math.max(0.1, r - i * 0.13), Math.min(1, 0.7 / r), MARK.ring, ROLE.dmg, 0.17 * far * (1 - i / 18) ** 1.5, 0.03); B.mark(x, z, r * 0.8, 0.07 / r, MARK.band, ICE, 0.8 * far, 0.04); }
+    if (s < 1.7) { // a column of light stands on the Core
+      const k = 1 - s / 1.7; _v.set(x, 0.7, z); _w.set(x, 9, z); B.line(_v, _w, 0.05 + 0.2 * k * k, ICE, 2.4 * k, 1.2);
+      for (let i = 0; i < 4; i++) { const q = s * 1.1 - i * 0.16; if (q > 0 && q < 1) boxFrame(B, _v.set(x, 0.3 + 4.5 * q, z), 1.7 * (1 - q * 0.5), 0.02, 1.7 * (1 - q * 0.5), q * 1.2, 0.012, ICE, 2 * (1 - q)); }
+    } else { const q = ((s - 1.7) / 3.4) % 1; B.mark(x, z, 1 + 7 * q, 0.05, MARK.ring, ICE, 0.45 * (1 - q) ** 2 * Math.min(1, q * 8), 0.03); } // then it just breathes
+    for (const t of sim.towers) {
+      const cx = t.cx + 0.5, cz = t.cy + 0.5; if (F.lit.has(t) || Math.hypot(cx - x, cz - z) > r) continue;
+      F.lit.add(t); this.view(t).up = 1; const c = COLOR[t.kind];
+      S.shards(new THREE.Vector3(cx, 0.6, cz), 14, 2.2, 0.028, c, 1.8);
+      S.add(0.7, (_, k) => B.mark(cx, cz, 0.45 + 0.75 * k, 0.07, MARK.ring, c, 1.8 * (1 - k) ** 2, 0.03));
+      this.sound?.play('rise', { pan: this.pan(cx), rate: SCALE[Math.min(SCALE.length - 1, F.lit.size - 1)] });
+    }
   }
 
   private note(sim: Sim, view: View): { x: number; y: number; text: string; tone: 'ok' | 'bad' } | null {

@@ -116,10 +116,10 @@ export class Board3D {
     this.makeCore();
 
     const common = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
-    const vs = /* glsl */`attribute float aLen; varying vec2 vUv; varying float vLen; void main() { vUv = uv; vLen = aLen; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+    const vs = /* glsl */`attribute float aLen; varying vec2 vUv, vP; varying float vLen; void main() { vUv = uv; vLen = aLen; vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
     // the live route: a thin red trace in the channel, with packets of light streaming to the Core
-    this.flowMat = new THREE.ShaderMaterial({ ...common, uniforms: { uT: { value: 0 }, uReveal: { value: 1 }, uBusy: { value: 0 }, uDim: { value: 1 }, uC: { value: HOT.clone() } }, vertexShader: vs, fragmentShader: /* glsl */`
-      uniform float uT, uReveal, uBusy, uDim; uniform vec3 uC; varying vec2 vUv; varying float vLen;
+    this.flowMat = new THREE.ShaderMaterial({ ...common, uniforms: { uT: { value: 0 }, uReveal: { value: 1 }, uBusy: { value: 0 }, uDim: { value: 1 }, uC: { value: HOT.clone() }, uIce: { value: ICE.clone().multiplyScalar(0.8) }, uCore: { value: new THREE.Vector2() }, uWon: { value: -1 } }, vertexShader: vs, fragmentShader: /* glsl */`
+      uniform float uT, uReveal, uBusy, uDim, uWon; uniform vec3 uC, uIce; uniform vec2 uCore; varying vec2 vUv, vP; varying float vLen;
       void main() {
         float d = vUv.x, head = uReveal * (vLen + 1.0);
         if (d > head) discard;
@@ -131,7 +131,7 @@ export class Board3D {
         float body = 1.0 - smoothstep(0.075, 0.075 + w * 1.5, a);
         float front = exp(-(head - d) * 2.2) * step(uReveal, 0.999);
         float e = line * (0.62 + 0.25 * uBusy) + glow + pk * (body * 1.5 + glow * 2.0) + front * (line * 3.0 + glow * 4.0);
-        gl_FragColor = vec4(uC * e * uDim, 1.0);
+        gl_FragColor = vec4(mix(uIce, uC, smoothstep(uWon - 0.6, uWon, distance(vP, uCore))) * e * uDim, 1.0);  // won: the wave out of the Core takes the red with it
       }` });
     // where the route would go instead: pale chevrons, only where it differs, so it can't be mistaken for a second route
     this.prevMat = new THREE.ShaderMaterial({ ...common, uniforms: { uT: { value: 0 }, uC: { value: ICE.clone() } }, vertexShader: vs, fragmentShader: /* glsl */`
@@ -305,6 +305,8 @@ export class Board3D {
   spawn(port: number): void { const g = this.gates[port]; if (g) g.hot = 1; }
   hitCore(): void { this.hurt = 1; }
   feedCore(): void { this.fed = 1; }
+  /** The victory wave has cleared everything within `r` of the Core. */
+  win(r: number): void { const U = this.flowMat.uniforms; U.uCore.value.set(this.coreX, this.coreZ); U.uWon.value = r; for (const g of this.gates) if (Math.hypot(g.x - this.coreX, g.z - this.coreZ) < r) g.mat.emissive.copy(ICE); }
 
   update(dt: number, t: number, o: { busy: boolean; integrity: number; dimRoute: boolean }, fx: Batch): void {
     this.reveal = Math.min(1, this.reveal + dt * 1.5);

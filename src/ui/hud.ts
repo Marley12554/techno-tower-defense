@@ -16,7 +16,6 @@ export const COUNTER: Record<MalwareKind, string> = {
 export type Tab = 'deploy' | 'asset' | 'log';
 export interface HudHooks {
   menu(): void;
-  freeze(): void;
   speed(): void;
   startWave(): void;
   repair(): void;
@@ -29,7 +28,6 @@ const svg = (d: string) => { const s = h('span', { class: 'ico' }); s.innerHTML 
 const I = {
   menu: '<rect x="2" y="3" width="12" height="1.8"/><rect x="2" y="7.1" width="12" height="1.8"/><rect x="2" y="11.2" width="12" height="1.8"/>',
   pause: '<rect x="3.5" y="3" width="3" height="10"/><rect x="9.5" y="3" width="3" height="10"/>',
-  play: '<path d="M4 2.6 13 8 4 13.4z"/>',
 };
 
 export class Hud {
@@ -68,7 +66,7 @@ export class Hud {
   constructor(private root: HTMLElement, private sim: Sim, private hooks: HudHooks) {
     root.innerHTML = '';
     const sq = (label: string, fn: () => void, ...kids: (Node | string)[]) => h('button', { class: 'btn sq', 'aria-label': label, title: label, onclick: fn }, ...kids);
-    this.pauseBtn = sq('Pause', () => hooks.freeze(), svg(I.pause));
+    this.pauseBtn = sq('Pause', () => hooks.menu(), svg(I.pause));
     this.speedBtn = sq('Speed', () => hooks.speed(), '1x');
     this.top = h('div', { class: 'top' }, sq('Menu', () => hooks.menu(), svg(I.menu)), this.pauseBtn, this.speedBtn,
       h('div', { class: 'sector' }, h('b', {}, sim.level.name), h('span', {}, `SECTOR ${sim.level.sector}`)), h('div', { class: 'spacer' }), this.next, this.wave);
@@ -125,7 +123,10 @@ export class Hud {
   }
   carryTo(x: number, y: number, over: boolean): void { this.carryEl.style.translate = `${x}px ${y}px`; this.carryEl.classList.toggle('over', over); }
   setSpeed(n: number): void { this.speedBtn.textContent = `${n}x`; this.speedBtn.classList.toggle('on', n > 1); }
-  setFrozen(on: boolean): void { this.pauseBtn.replaceChildren(svg(on ? I.play : I.pause)); this.pauseBtn.classList.toggle('on', on); document.body.classList.toggle('frozen', on); }
+  /** Paused: the brief's timer stops too, and picks up where it left off. */
+  hold(on: boolean): void { if (on) { clearTimeout(this.briefTimer); this.briefLeft -= performance.now() - this.briefAt; } else if (!this.briefEl.classList.contains('hidden')) this.briefFor(Math.max(800, this.briefLeft)); }
+  private briefLeft = 0; private briefAt = 0;
+  private briefFor(ms: number): void { clearTimeout(this.briefTimer); this.briefLeft = ms; this.briefAt = performance.now(); this.briefTimer = window.setTimeout(() => this.hideBrief(), ms); }
 
   /* ------------------------------------------------------------------ log */
 
@@ -205,7 +206,7 @@ export class Hud {
     const d = MALWARE[kind];
     this.briefEl.replaceChildren(img(this.hooks.icon(kind), 56), h('div', { class: 'b-body' }, h('span', { class: 'lbl hot' }, auto ? 'New threat' : 'Threat intel'), h('b', {}, d.name), h('p', {}, d.blurb), h('p', { class: 'ans' }, COUNTER[kind])), h('button', { class: 'x', 'aria-label': 'Dismiss', onclick: () => this.hideBrief() }, '×'));
     this.briefEl.className = 'brief raised'; void this.briefEl.offsetWidth; this.briefEl.classList.add('in');
-    clearTimeout(this.briefTimer); this.briefTimer = window.setTimeout(() => this.hideBrief(), 10000);
+    this.briefFor(10000);
   }
   hideBrief(): void { this.briefEl.classList.add('hidden'); }
   banner(title: string, sub: string, tone: 'wave' | 'clear' | 'bad' | 'tip' = 'wave'): void { this.bannerEl.replaceChildren(h('div', { class: `bn raised ${tone}` }, h('b', {}, title), sub ? h('span', {}, sub) : null)); }
@@ -216,5 +217,5 @@ export class Hud {
     this.coachEl.style.right = `${window.innerWidth - r.left + 12}px`; this.coachEl.style.top = `${r.top + r.height / 2}px`;
   }
   get goButton(): HTMLElement { return this.go; }
-  dispose(): void { clearTimeout(this.briefTimer); document.body.classList.remove('frozen'); this.root.innerHTML = ''; }
+  dispose(): void { clearTimeout(this.briefTimer); this.root.innerHTML = ''; }
 }

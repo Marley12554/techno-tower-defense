@@ -37,12 +37,13 @@ export class Play {
   private last = 0;
   paused = false;
   private ended = false;
+  /** Seconds left on the board after the last leak or kill, before the result comes up. */
   private endAt = 0;
   private speed = 1;
   private hud: Hud | null = null;
   private asset: AssetPanel | null = null;
-  /** Paused in place by the top strip's button: nothing moves, but you can still build. */
-  private frozen = false;
+  /** Everything on the page that was mid-animation when the game was paused. */
+  private held: Animation[] = [];
   private view: View = { selected: null, preview: null, hoverTower: null, hoverCell: null, hoverPacket: null, ghost: null };
   private drag: Drag | null = null;
   private armed: TowerKind | null = null;
@@ -71,7 +72,6 @@ export class Play {
     } else {
       this.hud = new Hud(root, this.sim, {
         menu: () => this.requestPause(),
-        freeze: () => this.setFrozen(!this.frozen),
         speed: () => this.toggleSpeed(),
         startWave: () => this.startWave(),
         repair: () => { if (this.sim.repair()) this.flush(); else getSound().play('invalid'); },
@@ -326,7 +326,7 @@ export class Play {
     else if (e.key === 'Escape') {
       if (this.armed || this.view.selected) { this.disarm(); this.select(null); }
       else this.requestPause();
-    } else if (e.key === 'p' || e.key === 'P') this.setFrozen(!this.frozen);
+    } else if (e.key === 'p' || e.key === 'P') this.requestPause();
     else if (e.key === 'f' || e.key === 'F') this.toggleSpeed();
     else if ((e.key === 'Delete' || e.key === 'Backspace') && this.view.selected) {
       this.sim.sell(this.view.selected);
@@ -336,8 +336,6 @@ export class Play {
   }
 
   /* -------------------------------------------------------------- actions */
-
-  private setFrozen(on: boolean): void { this.frozen = on; this.runner.paused = on || this.paused; this.hud?.setFrozen(on); getSound().play('click'); }
 
   private select(t: Tower | null, keepTab = false): void {
     const prev = this.view.selected;
@@ -359,7 +357,6 @@ export class Play {
     if (this.ended || !this.sim.canStartWave()) return;
     getSound().unlock();
     this.sim.startWave();
-    if (this.frozen) this.setFrozen(false);
     this.flush();
   }
 
@@ -377,10 +374,25 @@ export class Play {
   }
 
   setPaused(p: boolean): void {
-    this.paused = p;
-    this.runner.paused = p || this.frozen;
-    if (!p) this.last = performance.now();
+    if (this.paused === p) return;
+    this.paused = this.runner.paused = p;
+    this.hud?.hold(p);
+    if (p) { // the loop stops altogether: board, effects and UI
+      cancelAnimationFrame(this.raf);
+      if (this.drag) this.letGo(this.drag);
+      this.drag = null; this.view.ghost = null; this.disarm();
+      this.held = document.getAnimations().filter((a) => a.playState === 'running');
+      for (const a of this.held) a.pause();
+    } else {
+      for (const a of this.held) a.play();
+      this.held = [];
+      this.last = performance.now();
+      if (!this.stepDt) this.raf = requestAnimationFrame(this.frame);
+    }
   }
+
+  /** The paused game as a picture. Nothing in it advances. */
+  still(): HTMLCanvasElement { this.renderer.draw(this.sim, this.view, 0, true, this.speed); return this.renderer.picture(); }
 
   /** Drains sim events into effects and UI right away (commands made between steps). */
   private flush(): void {
@@ -406,8 +418,8 @@ export class Play {
         this.coachStep();
       } else if (e.type === 'waveClear') {
         if (e.wave < this.sim.waveCount - 1) hud.banner(`Wave ${e.wave + 1} cleared`, `+${e.bonus} bits`, 'clear');
-        getSound().play('clear');
-        if (this.sim.buildPhase) getSound().scene('build');
+        if (e.wave < this.sim.waveCount - 1) getSound().play('clear');
+        if (this.sim.buildPhase && e.wave < this.sim.waveCount - 1) getSound().scene('build');
         const b = this.sim.board, [x, y] = this.renderer.cellCenter(b.coreX, b.coreY);
         for (let k = 0; k < 6; k++) this.renderer.tokens.token(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 30);
         this.maybeBrief();
@@ -415,7 +427,7 @@ export class Play {
       } else if (e.type === 'end') {
         getSound().play(e.result === 'win' ? 'win' : 'lose');
         getSound().scene(e.result === 'win' ? 'won' : 'lost');
-        if (e.result === 'win') hud.banner('Core secured', '', 'clear');
+        if (e.result === 'win') this.renderer.victory();
       }
     }
   }
@@ -483,25 +495,25 @@ export class Play {
       this.view.ghost.check = this.sim.checkPlacement(this.view.ghost.kind, cx, cy);
     }
     if (this.view.hoverPacket && !this.view.hoverPacket.alive) this.view.hoverPacket = null;
-    this.renderer.draw(this.sim, this.view, dt, this.paused || this.frozen, this.speed);
+    this.renderer.draw(this.sim, this.view, dt, this.paused, this.speed);
     if (!this.paused) this.renderer.watchPerf(dt);
     this.hud?.update(this.sim, dt);
     this.asset?.update(this.sim, this.renderer.now);
     if (this.sim.result && !this.ended) {
       if (!this.endAt) {
-        this.endAt = now + (this.sim.result === 'win' ? 1600 : 1100);
+        this.endAt = this.bot ? 1.6 : this.sim.result === 'win' ? 2.7 : 1.1;
         if (this.drag) this.letGo(this.drag);
         this.drag = null;
         this.view.ghost = null;
         this.disarm();
         this.select(null);
       }
-      if (now >= this.endAt) {
+      if ((this.endAt -= dt) <= 0) {
         this.ended = true;
         this.hooks?.onEnd(this.sim);
       }
     }
-    if (this.bot && this.sim.result && now >= this.endAt) this.restartDemo();
+    if (this.bot && this.ended) this.restartDemo();
   };
 
   /** Test hook: stops the clock and runs `n` frames of `dt` seconds, so a slow renderer can film real motion. */
@@ -512,7 +524,7 @@ export class Play {
     const s = new Sim(this.sim.level, ((Math.random() * 1e6) | 0) + 1);
     (this as { sim: Sim }).sim = s;
     this.bot = new HeroDirector();
-    this.endAt = 0;
+    this.endAt = 0; this.ended = false;
     this.renderer.resize(s);
   }
 

@@ -6,9 +6,11 @@ import { MALWARE } from '../game/data';
 import type { LevelData, MalwareKind } from '../game/types';
 import { Renderer } from '../game3d/renderer';
 import { showCompromised } from './compromised';
+import { showVictory } from './victory';
 import { loadSave, writeSave, type SaveData } from '../meta/save';
 import { update } from '../meta/update';
 import { Play } from './play';
+import { showTape } from './tape';
 import { getSound } from './audio';
 import { h, isTouch } from './dom';
 
@@ -83,9 +85,9 @@ export class App {
     return b;
   }
 
-  private soundToggle(): HTMLButtonElement {
+  private soundToggle(cls = 'ghost small'): HTMLButtonElement {
     const label = () => `Sound ${this.save.sound ? 'on' : 'off'}`;
-    const b = this.btn(label(), 'ghost small', () => {
+    const b = this.btn(label(), cls, () => {
       this.save.sound = !this.save.sound;
       getSound().enabled = this.save.sound;
       b.textContent = label();
@@ -186,22 +188,21 @@ export class App {
   }
 
   private pause(): void {
-    const p = this.play;
-    if (!p) return;
+    const p = this.play, snd = getSound();
+    if (!p || this.tape) return;
     p.setPaused(true);
-    getSound().hush(true);
-    this.show(h('div', { class: 'screen overlay' },
-      h('div', { class: 'panel-card narrow' },
-        h('div', { class: 'eyebrow' }, `Sector ${this.level.sector} · wave ${p.sim.waveIndex}/${p.sim.waveCount}`),
-        h('h2', {}, 'Paused'),
-        this.btn('Resume', 'primary', () => { this.show(); p.setPaused(false); getSound().hush(false); }),
-        this.btn('Restart', 'ghost', () => this.start(this.level)),
-        this.soundToggle(),
-        this.btn('Quit to menu', 'ghost', () => this.wipe(() => this.title())),
-        h('small', { class: 'running' }, p.running),
-      ),
-    ));
+    snd.hush(true);
+    if (!document.hidden) snd.play('pause');
+    const end = () => { this.tape?.(); this.tape = null; };
+    this.tape = showTape({
+      still: () => p.still(), hud: this.hud, time: p.sim.time, running: p.running, sound: this.soundToggle(''),
+      onResume: () => { end(); p.setPaused(false); snd.hush(false); snd.play('unpause'); },
+      onRestart: () => { this.click(); end(); this.start(this.level); },
+      onQuit: () => { this.click(); this.wipe(() => { end(); this.title(); }); },
+      hover: () => snd.play('hover'),
+    });
   }
+  private tape: (() => void) | null = null;
 
   private results(sim: Sim): void {
     const win = sim.result === 'win';
@@ -211,24 +212,14 @@ export class App {
       showCompromised({ waves: Math.max(0, sim.waveIndex - 1), of: sim.waveCount, vector, kills: sim.kills, earned: sim.earned, onRetry: () => this.start(this.level), onMenu: () => this.title() });
       return;
     }
-    const n = sim.stars();
-    if (win && n > (this.save.stars[sim.level.id] ?? 0)) { this.save.stars[sim.level.id] = n; this.persist(); }
-    const stat = (k: string, v: string) => h('div', { class: 'stat-cell' }, h('b', {}, v), h('span', {}, k));
-    this.show(h('div', { class: 'screen overlay result win' },
-      h('div', { class: 'panel-card narrow' },
-        h('div', { class: 'eyebrow' }, `Sector ${sim.level.sector} · ${sim.level.name}`),
-        h('h2', { class: 'big-title' }, 'Core secured'),
-        stars(n),
-        h('div', { class: 'stat-grid' },
-          stat('integrity', `${sim.integrity}/${sim.maxIntegrity}`),
-          stat('malware purged', String(sim.kills)),
-          stat('bits earned', String(sim.earned)),
-        ),
-        n < 3 ? h('div', { class: 'hint' }, `Finish with ${sim.level.stars[0]} integrity for 3 stars.`) : null,
-        h('div', { class: 'row' },
-          this.btn('Menu', 'ghost', () => this.wipe(() => this.title())),
-          this.btn('Play again', 'primary', () => this.start(this.level))),
-      ),
-    ));
+    const n = sim.stars(), best = n > (this.save.stars[sim.level.id] ?? 0), next = LEVELS[LEVELS.indexOf(this.level) + 1];
+    if (best) { this.save.stars[sim.level.id] = n; this.persist(); }
+    const snd = getSound(), go = (fn: () => void) => () => { this.click(); this.wipe(() => { close(); fn(); }); };
+    const close = showVictory({
+      sector: sim.level.sector, name: sim.level.name, waves: sim.waveCount, stars: n, best, hint: `Finish with ${sim.level.stars[n === 1 ? 1 : 0]} integrity for ${n + 1} stars.`,
+      integrity: sim.integrity, max: sim.maxIntegrity, kills: sim.kills, earned: sim.earned, next: next?.name ?? null,
+      sound: (k, rate) => snd.play(k, { rate }),
+      onNext: go(() => { this.demo(); snd.scene('title'); this.brief(next); }), onRetry: go(() => this.start(this.level)), onMenu: go(() => this.title()),
+    });
   }
 }
