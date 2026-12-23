@@ -162,6 +162,8 @@ The level JSON format and a heuristic bot were started early because they were c
 
 **Shaders on phones:** `pow()` of a negative base is NaN on Apple GPUs (0 in the test renderer), and bloom spreads one NaN pixel over the whole board (round 60: the board went black while dragging a tower). Clamp the base of every `pow()`; multisampling pushes interpolated values slightly out of range. The bloom's high-pass drops bad pixels as a safety net.
 
+**Sound on phones (round 63):** iOS leaves an audio context "interrupted" (its own state, not "suspended") or silently dead after the app was in the background. `Sound.watch()` in `audio.ts` resumes on return and swaps in a fresh context on the first tap after it; a finger landing doesn't count as a gesture there, lifting it does.
+
 Performance: sim steps cost ~0.05 ms. Rendering is fill-bound; the renderer lowers its canvas resolution automatically if frames stay slow.
 
 ## Working with the user

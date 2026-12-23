@@ -13,27 +13,62 @@ export class Sound {
   private last = new Map<string, number>();
   enabled = true;
 
-  /** Must run inside a user gesture on iOS. */
-  unlock(): void {
-    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
+  /** The app was away since this context was made: iOS may never let it sound again, even if it says it's running. */
+  private stale = false;
+  private born = 0;
+
+  /** Listens for taps (the only time iOS lets audio start) and for the app going away and coming back. */
+  watch(): void {
+    for (const k of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(k, (e) => this.unlock(e), { capture: true });
+    document.addEventListener('visibilitychange', () => (document.hidden ? this.sleep() : this.wake()));
+    window.addEventListener('pageshow', () => this.wake());
+  }
+
+  /** Must run inside a user gesture on iOS. Pass the event, so a context that didn't survive the background can be replaced. */
+  unlock(e?: Event): void {
+    // a finger landing doesn't count as a gesture on iOS, lifting it does
+    const counts = !!e && (e.type !== 'pointerdown' || (e as PointerEvent).pointerType === 'mouse');
+    if (this.ctx && this.stale && counts) { const old = this.ctx; this.ctx = null; old.onstatechange = null; void old.close().catch(() => {}); }
+    if (!this.ctx) this.build(); else this.wake();
+  }
+
+  private sleep(): void {
+    if (!this.ctx) return;
+    this.stale = true;
+    if (this.ctx.state === 'running') void this.ctx.suspend().catch(() => {});
+  }
+
+  /** Any state but running: iOS has its own, "interrupted", besides "suspended". */
+  private wake(): void {
+    if (this.ctx && !document.hidden && this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+  }
+
+  private build(): void {
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AC) return;
-    this.ctx = new AC();
-    this.comp = this.ctx.createDynamicsCompressor();
+    const ctx = this.ctx = new AC();
+    this.stale = false;
+    this.born = performance.now();
+    this.last.clear(); // its clock starts over
+    ctx.onstatechange = () => { if ((ctx.state as string) === 'interrupted') this.stale = true; }; // a call, Siri, another app's audio
+    this.comp = ctx.createDynamicsCompressor();
     this.comp.threshold.value = -14;
     this.comp.ratio.value = 6;
-    this.out = this.ctx.createGain();
+    this.out = ctx.createGain();
     this.out.gain.value = 0.55;
-    this.out.connect(this.comp).connect(this.ctx.destination);
-    const len = this.ctx.sampleRate * 0.6;
-    this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    this.out.connect(this.comp).connect(ctx.destination);
+    const len = Math.floor(ctx.sampleRate * 0.6);
+    this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    if (ctx.state !== 'running') void ctx.resume().catch(() => {});
   }
 
   /** `pan` -1 to 1 across the board, `rate` shifts the pitch. */
   play(name: string, o: { pan?: number; rate?: number; vol?: number } = {}): void {
     if (!this.enabled || !this.ctx || !this.out) return;
+    // while it's stopped, sounds would pile up and all go off at once when it starts again
+    if (this.ctx.state !== 'running' && performance.now() - this.born > 800) return;
     const spec = SOUNDS[name];
     if (!spec) return;
     const now = this.ctx.currentTime;

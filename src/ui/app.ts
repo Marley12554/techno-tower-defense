@@ -25,7 +25,7 @@ export class App {
     this.renderer = new Renderer(canvas);
     const snd = getSound();
     snd.enabled = this.save.sound;
-    window.addEventListener('pointerdown', () => snd.unlock(), { capture: true });
+    snd.watch();
     // Pause when the phone is turned to portrait mid-game.
     matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
       if (e.matches && this.play && !this.play.paused && this.ui.classList.contains('hidden')) this.pause();
