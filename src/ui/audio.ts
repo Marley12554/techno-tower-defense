@@ -131,9 +131,6 @@ const SOUNDS: Record<string, Spec> = {
   // the railgun: the barrel's whole charge leaving at once
   rail: { gap: 0.08, fn: (a, o, t) => { noise(a, o, t, 0.07, 0.6, 5200, 0.7, 'bandpass', 1400); tone(a, o, t, 'sawtooth', 1900, 90, 0.2, 0.16); tone(a, o, t, 'sine', 150, 32, 0.55, 0.5); noise(a, o, t + 0.03, 0.8, 0.26, 1600, 0.6, 'lowpass', 90); } },
   rupture: { gap: 0.1, fn: (a, o, t) => { noise(a, o, t, 0.12, 0.35, 4200, 1.6); for (let k = 0; k < 4; k++) noise(a, o, t + 0.03 * k, 0.05, 0.16, r(2400, 6000), 5); noise(a, o, t + 0.05, 0.9, 0.42, 900, 0.7, 'lowpass', 70); tone(a, o, t + 0.05, 'sine', 95, 28, 0.7, 0.45); } },
-  expose: { gap: 0.12, fn: (a, o, t) => { [880, 660, 990].forEach((f, k) => tone(a, o, t + k * 0.05, 'square', f, f, 0.05, 0.04)); noise(a, o, t, 0.2, 0.12, 2800, 1.5, 'bandpass', 700); } },
-  deliver: { gap: 0.1, fn: (a, o, t) => { tone(a, o, t, 'sine', 784, 784, 0.16, 0.08); tone(a, o, t + 0.07, 'sine', 1175, 1175, 0.22, 0.07); } },
-  timeout: { gap: 0.2, fn: (a, o, t) => tone(a, o, t, 'triangle', 420, 210, 0.3, 0.08) },
   link: { gap: 0.3, fn: (a, o, t) => { [330, 440, 660, 880].forEach((f, k) => tone(a, o, t + k * 0.22, 'triangle', f, f, 0.12, 0.05)); noise(a, o, t, 1.1, 0.035, 700, 2, 'bandpass', 4200); } },
   pop: { gap: 0.04, fn: (a, o, t) => noise(a, o, t, 0.08, 0.12, 1800, 1.5) },
   kill: { gap: 0.04, fn: (a, o, t) => { tone(a, o, t, 'square', r(700, 1100), 120, 0.08, 0.05); noise(a, o, t, 0.05, 0.06, 4000, 3); } },

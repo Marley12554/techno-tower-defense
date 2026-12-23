@@ -1,8 +1,8 @@
 /** Shared game types. Positions are in cell units: cell (cx, cy) spans [cx, cx+1) x [cy, cy+1). */
 
 export type TowerKind = 'inspector' | 'jammer' | 'sandbox';
-/** Everything that travels the route. 'packet' is friendly: legitimate traffic, never targeted or hurt. */
-export type MalwareKind = 'worm' | 'spyware' | 'trojan' | 'packet';
+/** Everything that travels the route. */
+export type MalwareKind = 'worm' | 'spyware' | 'dropper';
 export type Targeting = 'first' | 'last' | 'strong' | 'close';
 
 export interface TowerStats {
@@ -15,8 +15,8 @@ export interface TowerStats {
   rate: number;
   /** Inspector: how many targets it reads at once. */
   targets: number;
-  /** Panopticon: one fixed total rate split between everything it reads, and it sees through disguises. */
-  allSeeing: boolean;
+  /** Panopticon: one fixed total rate split between everything it reads. */
+  split: boolean;
   /** Fraction of speed removed inside the field (Jammer). */
   slow: number;
   /** Deadlock's Grind: the slow climbs toward this the longer malware stays in the field. 0 = none. */
@@ -83,11 +83,11 @@ export interface MalwareDef {
   /** Bits stolen when it gets through. */
   steal: number;
   /** Bursts into these on death. */
-  burst: { kind: MalwareKind; count: number; hpMul: number; reward: number } | null;
+  burst: { kind: MalwareKind; hpMul: number; reward: number } | null;
   /** Body radius in cells (hit tests and drawing). */
   radius: number;
-  /** Health shown as shells: each lost share of its health strips one. */
-  layers: number;
+  /** The highest tier it comes in (see `tierOf`). */
+  maxTier: number;
 }
 
 export interface WaveGroup {
@@ -105,8 +105,6 @@ export interface WaveGroup {
 
 export interface WaveDef {
   groups: WaveGroup[];
-  /** Legitimate packets sharing the route during this wave. */
-  friendly?: number;
 }
 
 export interface LevelData {
@@ -128,8 +126,6 @@ export interface LevelData {
   paths?: [number, number][][];
   startBits: number;
   integrity: number;
-  /** Friendly packets time out after this many times the empty map's travel time. */
-  latency?: number;
   /** HP growth per wave: hp * (1 + hpGrowth * waveIndex). */
   hpGrowth: number;
   waves: WaveDef[];

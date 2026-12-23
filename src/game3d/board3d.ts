@@ -77,7 +77,7 @@ export class Board3D {
   private paths: Path[] = [];
   /** 0-1: how far the newest route has drawn itself in. */
   private reveal = 1;
-  private gates: { mat: THREE.MeshStandardMaterial; x: number; z: number; hot: number; ice: number }[] = [];
+  private gates: { mat: THREE.MeshStandardMaterial; x: number; z: number; hot: number }[] = [];
   private core!: { heart: THREE.Mesh; heartMat: THREE.MeshStandardMaterial; rings: THREE.Mesh[]; ringMat: THREE.MeshStandardMaterial; trim: THREE.MeshStandardMaterial; segs: THREE.MeshStandardMaterial[]; x: number; z: number };
   private hurt = 0;
   private fed = 0;
@@ -257,7 +257,7 @@ export class Board3D {
   private ingress(cx: number, cy: number, i: number): void {
     const g = new THREE.Group(); g.position.set(cx + 0.02, 0, cy + 0.5); this.root.add(g);
     const mat = glow(HOT, 1.5);
-    this.gates.push({ mat, x: cx + 0.3, z: cy + 0.5, hot: 0, ice: 0 });
+    this.gates.push({ mat, x: cx + 0.3, z: cy + 0.5, hot: 0 });
     for (const s of [-1, 1]) {
       at(box(0.34, 0.42, 0.16, GEN.gunmetal, 0.02), 0, 0, s * 0.38, g);
       at(box(0.38, 0.05, 0.2, GEN.trim, 0.012), 0, 0, s * 0.38, g);
@@ -302,7 +302,7 @@ export class Board3D {
   }
 
   /** The port that just let something in. */
-  spawn(port: number, friendly: boolean): void { const g = this.gates[port]; if (g) { if (friendly) g.ice = 1; else g.hot = 1; } }
+  spawn(port: number): void { const g = this.gates[port]; if (g) g.hot = 1; }
   hitCore(): void { this.hurt = 1; }
   feedCore(): void { this.fed = 1; }
 
@@ -313,9 +313,8 @@ export class Board3D {
     U.uDim.value += ((o.dimRoute ? 0.35 : 1) - U.uDim.value) * Math.min(1, dt * 8);
     this.prevMat.uniforms.uT.value = t;
     for (const g of this.gates) {
-      g.hot = Math.max(0, g.hot - dt * 1.8); g.ice = Math.max(0, g.ice - dt * 1.4);
-      g.mat.emissive.copy(HOT).lerp(ICE, Math.min(1, g.ice * 1.5));
-      g.mat.emissiveIntensity = 1.0 + 0.35 * U.uBusy.value + g.hot * 0.9 + g.ice;
+      g.hot = Math.max(0, g.hot - dt * 1.8);
+      g.mat.emissiveIntensity = 1.0 + 0.35 * U.uBusy.value + g.hot * 0.9;
       fx.mark(g.x + 0.15, g.z, 0.95, 1, MARK.disc, g.mat.emissive, 0.12 + 0.12 * U.uBusy.value + g.hot * 0.1, 0.014);
     }
     // the Core: calm and bright when whole; as it's breached its cells go dark and what's left burns red

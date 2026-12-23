@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Board } from '../src/game/board';
 import { Sim, type SimEvent, type Tower } from '../src/game/sim';
-import { tierName } from '../src/game/data';
+import { tierName, tierOf } from '../src/game/data';
 import { Bot, playOut } from '../src/game/bot';
 import { LEVELS } from '../src/game/levels';
 import type { LevelData } from '../src/game/types';
@@ -107,26 +107,12 @@ describe('sim', () => {
     const s = playOut(new Sim(BOOT, 1), null);
     expect(s.result).toBe('lose');
   });
-
-  it('trojans burst into worms', () => {
-    const l: LevelData = { ...tiny, waves: [{ groups: [{ type: 'trojan', count: 1, every: 1 }] }] };
-    const s = new Sim(l);
-    s.startWave();
-    s.step();
-    const m = s.malware[0];
-    m.hp = 0.5;
-    s.place('inspector', 1, 0);
-    let bursts = 0;
-    for (let i = 0; i < 120; i++) { s.step(); for (const e of s.events) if (e.type === 'burst') bursts++; s.events.length = 0; }
-    expect(bursts).toBe(1);
-    expect(s.malware.filter((x) => x.kind === 'worm').length).toBeGreaterThan(0);
-  });
 });
 
 /* -------------------------------------------------- the overhaul's mechanics */
 
 const lane: LevelData = {
-  id: 'l', name: 'l', sector: '00', startBits: 9999, integrity: 20, hpGrowth: 0, stars: [20, 10], latency: 2,
+  id: 'l', name: 'l', sector: '00', startBits: 9999, integrity: 20, hpGrowth: 0, stars: [20, 10],
   grid: ['.................', 'S...............C', '.................', '.................'],
   waves: [{ groups: [{ type: 'worm', count: 1, every: 1 }] }],
 };
@@ -136,7 +122,7 @@ function run(s: Sim, sec: number): SimEvent[] {
   for (let i = 0; i < sec * 60; i++) { s.step(); out.push(...s.events); s.events.length = 0; }
   return out;
 }
-const wave = (type: 'worm' | 'spyware' | 'trojan', count: number, every: number, friendly = 0): LevelData => ({ ...lane, waves: [{ groups: [{ type, count, every }], friendly }] });
+const wave = (type: 'worm' | 'spyware' | 'dropper', count: number, every: number): LevelData => ({ ...lane, waves: [{ groups: [{ type, count, every }] }] });
 function build(s: Sim, kind: Tower['kind'], cx: number, cy: number, ...ups: string[]): Tower {
   const t = s.place(kind, cx, cy)!;
   for (const u of ups) expect(s.upgrade(t, u)).toBe(true);
@@ -180,51 +166,35 @@ describe('routes', () => {
   });
 });
 
-describe('friendly traffic', () => {
-  it('pays when it gets through, is never hurt, and never holds a wave open', () => {
-    const w = wave('worm', 1, 1, 3);
-    const s = new Sim({ ...w, waves: [w.waves[0], w.waves[0]] }); // a second wave, so the first clearing doesn't end the map
-    build(s, 'inspector', 4, 0);
-    build(s, 'sandbox', 8, 3);
-    s.startWave();
-    const ev = run(s, 40);
-    expect(ev.filter((e) => e.type === 'deliver').length).toBe(3);
-    expect(ev.some((e) => e.type === 'kill' && e.m.friendly)).toBe(false);
+describe('hostile tiers', () => {
+  it('follow from health, capped by kind, and fall as it drops', () => {
+    expect([12, 16, 60, 5000].map((hp) => tierOf('worm', hp))).toEqual([1, 2, 4, 4]);
+    expect(tierOf('dropper', 230)).toBe(6);
+    const s = new Sim(wave('dropper', 1, 1));
+    s.startWave(); s.step();
+    const m = s.malware[0];
+    expect(s.tier(m)).toBe(6);
+    m.hp = m.maxHp * 0.5; expect(s.tier(m)).toBe(3);
+    m.hp = 1; expect(s.tier(m)).toBe(1);
   });
 
-  it('times out when it is slowed too much', () => {
-    const s = new Sim({ ...wave('worm', 1, 1, 2), latency: 1.3 });
-    for (const x of [3, 6, 9, 12]) build(s, 'jammer', x, 0, 'j2', 'j3', 'j4');
-    s.startWave();
-    const ev = run(s, 40);
-    expect(ev.some((e) => e.type === 'timeout')).toBe(true);
-  });
-});
-
-describe('trojans', () => {
-  it('pass as friendly until they activate, and nothing but an Inspector looks at them before that', () => {
-    const s = new Sim(wave('trojan', 1, 1));
-    const t = build(s, 'sandbox', 3, 3);
-    s.startWave();
-    const before = run(s, 3);
-    expect(s.malware[0].disguised).toBe(true);
-    expect(t.reading.length).toBe(0);
-    expect(before.some((e) => e.type === 'fire')).toBe(false);
-    expect(run(s, 6).some((e) => e.type === 'expose' && !e.by)).toBe(true);
-  });
-
-  it('an idle Inspector sees through one; Panopticon exposes it on sight', () => {
-    const a = new Sim(wave('trojan', 1, 1));
-    const ins = build(a, 'inspector', 3, 0);
-    a.startWave();
-    const ea = run(a, 5).find((e) => e.type === 'expose');
-    expect(ea && ea.type === 'expose' && ea.by).toBe(ins);
-
-    const b = new Sim(wave('trojan', 1, 1));
-    build(b, 'inspector', 3, 0, 'i2', 'i3', 'i4');
-    b.startWave();
-    run(b, 0.6);
-    expect(b.malware[0].disguised).toBe(false);
+  it('a Dropper lets one worm out per tier, however it dies', () => {
+    for (const ups of [[], ['s2', 'r1', 'r2']]) {
+      const s = new Sim(wave('dropper', 1, 1));
+      build(s, ups.length ? 'sandbox' : 'inspector', 8, ups.length ? 3 : 0, ...ups);
+      s.startWave();
+      const seen = new Set<number>();
+      let dead = false;
+      for (let i = 0; i < 60 * 30 && !dead; i++) {
+        s.step();
+        for (const m of s.malware) { if (m.kind === 'worm') seen.add(m.id); else if (!ups.length) m.maxHp = 60, m.hp = Math.min(m.hp, 60); }
+        for (const e of s.events) if (e.type === 'kill') { if (e.m.kind === 'worm') seen.add(e.m.id); else dead = true; } // Breach's rupture gets them at once
+        s.events.length = 0;
+      }
+      expect(dead).toBe(true);
+      s.step(); for (const m of s.malware) if (m.kind === 'worm') seen.add(m.id);
+      expect(seen.size).toBe(6);
+    }
   });
 });
 
@@ -239,12 +209,12 @@ describe('tiers', () => {
   it('Panopticon splits one fixed rate, Inspector III reads three at full rate', () => {
     for (const [ups, full] of [[['i2', 'i3'], true], [['i2', 'i3', 'i4'], false]] as const) {
       const dps = (n: number) => {
-        const s = new Sim(wave('trojan', n, 0.05));
+        const s = new Sim(wave('dropper', n, 0.05));
         const t = build(s, 'inspector', 15, 0, ...ups);
         s.startWave();
         for (const m of s.malware) m.hp = 1e6;
         run(s, 0.3);
-        for (const m of s.malware) { m.hp = m.maxHp = 1e6; m.disguised = false; }
+        for (const m of s.malware) { m.hp = m.maxHp = 1e6; }
         const d0 = t.dealt;
         for (let i = 0; i < 60 * 20 && t.reading.length < n; i++) { s.step(); s.events.length = 0; }
         const d1 = t.dealt; run(s, 1);
@@ -293,7 +263,7 @@ describe('tiers', () => {
     expect(seals.length).toBeGreaterThan(0);
     for (const e of seals) expect(e.type === 'seal' && e.caught).toBe(1);
 
-    const b = new Sim(wave('trojan', 1, 1));
+    const b = new Sim(wave('dropper', 1, 1));
     build(b, 'sandbox', 12, 3, 's2', 'r1', 'r2');
     b.startWave();
     const ev = run(b, 25);

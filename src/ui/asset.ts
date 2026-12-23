@@ -67,7 +67,7 @@ export class AssetPanel {
     else out.push(h('div', { class: 'max inset' }, 'Fully upgraded'));
     if (t.def.targets) {
       out.push(h('div', { class: 'seg inset' }, ...TARGETS.map(([m, s]) => h('button', { class: t.targeting === m ? 'on' : '', onclick: () => { this.hooks.target(t, m); this.hooks.sound('click'); } }, s))));
-      out.push(t.focus ? h('button', { class: 'btn prio on', onclick: () => this.hooks.unfocus(t) }, `Priority: ${t.focus.disguised ? 'Packet?' : MALWARE[t.focus.kind].name}`, h('span', {}, '×')) : h('div', { class: 'tipline' }, `${isTouch() ? 'Tap' : 'Click'} a hostile in range to make it the priority.`));
+      out.push(t.focus ? h('button', { class: 'btn prio on', onclick: () => this.hooks.unfocus(t) }, `Priority: ${MALWARE[t.focus.kind].name}`, h('span', {}, '×')) : h('div', { class: 'tipline' }, `${isTouch() ? 'Tap' : 'Click'} a hostile in range to make it the priority.`));
     }
     out.push((this.record = h('div', { class: 'rec' })));
     const v = sim.sellValue(t), armed = this.sellArmed > 0;

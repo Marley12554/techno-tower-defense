@@ -3,13 +3,13 @@ import type { Sim } from '../game/sim';
 import type { LevelData, TowerKind, WaveDef } from '../game/types';
 
 const WAVES: WaveDef[] = [
-  { groups: [{ type: 'worm', count: 26, every: 0.55, hp: 3 }, { type: 'trojan', count: 3, every: 5, hp: 1.5, at: 2 }], friendly: 2 },
-  { groups: [{ type: 'spyware', count: 12, every: 0.9, hp: 3 }, { type: 'worm', count: 20, every: 0.5, hp: 3, at: 4 }], friendly: 2 },
-  { groups: [{ type: 'trojan', count: 5, every: 3, hp: 1.5 }, { type: 'worm', count: 16, every: 0.7, hp: 3, at: 1 }], friendly: 2 },
+  { groups: [{ type: 'worm', count: 26, every: 0.55, hp: 3 }, { type: 'dropper', count: 3, every: 5, hp: 1.5, at: 2 }] },
+  { groups: [{ type: 'spyware', count: 12, every: 0.9, hp: 3 }, { type: 'worm', count: 20, every: 0.5, hp: 3, at: 4 }] },
+  { groups: [{ type: 'dropper', count: 5, every: 3, hp: 1.5 }, { type: 'worm', count: 16, every: 0.7, hp: 3, at: 1 }] },
 ];
 
 export const HERO: LevelData = {
-  id: 'title', name: '', sector: '00', startBits: 1e6, integrity: 1e6, hpGrowth: 0, stars: [1, 1], latency: 9,
+  id: 'title', name: '', sector: '00', startBits: 1e6, integrity: 1e6, hpGrowth: 0, stars: [1, 1],
   grid: [
     '..................',
     '..##..........##..',

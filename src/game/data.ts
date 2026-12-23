@@ -1,7 +1,7 @@
 import type { MalwareDef, MalwareKind, TowerDef, TowerKind, TowerStats } from './types';
 
 const ZERO: TowerStats = {
-  range: 0, minRange: 0, damage: 0, rate: 0, targets: 1, allSeeing: false, slow: 0, grind: 0, amp: 1,
+  range: 0, minRange: 0, damage: 0, rate: 0, targets: 1, split: false, slow: 0, grind: 0, amp: 1,
   splash: 0, flight: 0, turn: 0, cells: 0, salvos: 1, mines: false, rail: false, rupture: false,
 };
 
@@ -12,24 +12,24 @@ const ZERO: TowerStats = {
 export const TOWERS: Record<TowerKind, TowerDef> = {
   inspector: {
     kind: 'inspector', name: 'Inspector', role: 'DAMAGE · SUSTAINED · vs fast movers',
-    blurb: "Reads packets on sight and strips their layers. Nothing outruns it. When it's quiet it reads normal traffic too, and catches Trojans in disguise.",
+    blurb: "Reads malware on sight and strips it a tier at a time. Nothing outruns it.",
     strong: 'Spyware, stragglers', weak: 'Tough targets', cost: 45, targets: true,
     base: { ...ZERO, range: 2.6, damage: 5, rate: 2.6 },
     upgrades: [
       { id: 'i2', name: 'Inspector II', blurb: 'Reads harder and faster.', cost: 40, parent: null, patch: { damage: 7, rate: 3 } },
       { id: 'i3', name: 'Inspector III', blurb: 'Reads up to three targets at once, each at full rate.', cost: 85, parent: 'i2', patch: { targets: 3, range: 3 } },
-      { id: 'i4', name: 'Inspector IV', apex: 'Panopticon', blurb: 'Reads everything in range at once, one total rate split between them. Trojans in range are exposed instantly, for every tower.', cost: 170, parent: 'i3', patch: { targets: 99, allSeeing: true, range: 3.4, damage: 11, rate: 6 } },
+      { id: 'i4', name: 'Inspector IV', apex: 'Panopticon', blurb: 'Reads everything in range at once, one total rate split between them.', cost: 170, parent: 'i3', patch: { targets: 99, split: true, range: 3.4, damage: 11, rate: 6 } },
     ],
   },
   jammer: {
     kind: 'jammer', name: 'Jammer', role: 'SUPPORT · CONTROL · force multiplier',
-    blurb: 'Jams everything near it, your own traffic included. No damage.',
-    strong: 'Fast malware, feeding other towers', weak: 'Does nothing alone, delays your packets', cost: 60, targets: false,
+    blurb: 'Jams and slows everything near it. No damage.',
+    strong: 'Fast malware, feeding other towers', weak: 'Does nothing alone', cost: 60, targets: false,
     base: { ...ZERO, range: 1.7, slow: 0.35 },
     upgrades: [
       { id: 'j2', name: 'Jammer II', blurb: 'Stronger jam, wider field.', cost: 45, parent: null, patch: { slow: 0.45, range: 2 } },
       { id: 'j3', name: 'Jammer III', blurb: 'Jammed malware is exposed: +25% damage from everything.', cost: 80, parent: 'j2', patch: { slow: 0.5, range: 2.3, amp: 1.25 } },
-      { id: 'j4', name: 'Jammer IV', apex: 'Deadlock', blurb: 'Grind: the longer traffic stays in the field, the slower it gets. Your packets grind too.', cost: 150, parent: 'j3', patch: { grind: 0.86, range: 2.5 } },
+      { id: 'j4', name: 'Jammer IV', apex: 'Deadlock', blurb: 'Grind: the longer malware stays in the field, the slower it gets.', cost: 150, parent: 'j3', patch: { grind: 0.86, range: 2.5 } },
     ],
   },
   sandbox: {
@@ -67,23 +67,29 @@ export const TOWER_ORDER: TowerKind[] = ['inspector', 'jammer', 'sandbox'];
 
 export const MALWARE: Record<MalwareKind, MalwareDef> = {
   worm: {
-    kind: 'worm', name: 'Worm', blurb: 'Weak alone, comes in swarms. Drops a segment for every layer it loses.',
-    hp: 16, speed: 1.5, reward: 2, leak: 1, steal: 0, burst: null, radius: 0.2, layers: 3,
+    kind: 'worm', name: 'Worm', blurb: 'Weak alone, comes in swarms. Loses a segment with every tier.',
+    hp: 16, speed: 1.5, reward: 2, leak: 1, steal: 0, burst: null, radius: 0.2, maxTier: 4,
   },
   spyware: {
-    kind: 'spyware', name: 'Spyware', blurb: 'Very fast. Steals bits if it gets through.',
-    hp: 12, speed: 3, reward: 4, leak: 1, steal: 12, burst: null, radius: 0.2, layers: 2,
+    kind: 'spyware', name: 'Spyware', blurb: 'A bug on legs, and very fast. Steals bits if it gets through.',
+    hp: 12, speed: 3, reward: 4, leak: 1, steal: 12, burst: null, radius: 0.2, maxTier: 4,
   },
-  trojan: {
-    kind: 'trojan', name: 'Trojan', blurb: 'Disguised as one of your blue packets: look for the red seam. Activates halfway, then sheds five layers from dark red armor to pale yellow core, and bursts into worms.',
+  dropper: {
+    kind: 'dropper', name: 'Dropper', blurb: 'A slow armored carrier packed with worms. Every tier you crack off it lets one out.',
     hp: 230, speed: 0.75, reward: 8, leak: 4, steal: 0,
-    burst: { kind: 'worm', count: 5, hpMul: 0.6, reward: 1 }, radius: 0.32, layers: 5,
-  },
-  packet: {
-    kind: 'packet', name: 'Packet', blurb: "The round blue ones are yours, so towers never shoot them. Delivered in time it pays bits; too slow and it times out.",
-    hp: 1, speed: 1.25, reward: 9, leak: 0, steal: 0, burst: null, radius: 0.2, layers: 1,
+    burst: { kind: 'worm', hpMul: 0.6, reward: 1 }, radius: 0.32, maxTier: 6,
   },
 };
+
+/**
+ * Every hostile stands somewhere on one ladder of six tiers: I bare and pale yellow, VI fully armored and maroon. The
+ * tier it comes in at follows from its health, so tougher waves look tougher, and it falls a tier for each equal share
+ * of that health it loses.
+ */
+export function tierOf(kind: MalwareKind, hp: number): number {
+  return Math.min(MALWARE[kind].maxTier, Math.max(1, Math.round(Math.log2(hp / 5))));
+}
+export const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
 
 /** Combined stats after a list of upgrade ids. */
 export function statsFor(kind: TowerKind, path: readonly string[]): TowerStats {

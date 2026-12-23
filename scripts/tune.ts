@@ -27,7 +27,7 @@ for (const l of LEVELS) {
     const wins = rs.filter((r) => r.result === 'win').length;
     const avg = (f: (s: Sim) => number) => (rs.reduce((a, s) => a + f(s), 0) / rs.length).toFixed(0);
     console.log(
-      `${l.id.padEnd(6)} ${name.padEnd(16)} ${wins}/${seeds}  ${avg((s) => s.integrity).padStart(5)}  ${avg((s) => s.waveIndex).padStart(4)}  ${avg((s) => s.bits).padStart(4)}  ${avg((s) => s.kills).padStart(5)}  ${avg((s) => s.earned).padStart(6)}  ${avg((s) => s.delivered)}/${avg((s) => s.delivered + s.timedOut)}  ${rs[0].towers.map((t) => t.kind[0] + t.path.length).join(' ')}`,
+      `${l.id.padEnd(6)} ${name.padEnd(16)} ${wins}/${seeds}  ${avg((s) => s.integrity).padStart(5)}  ${avg((s) => s.waveIndex).padStart(4)}  ${avg((s) => s.bits).padStart(4)}  ${avg((s) => s.kills).padStart(5)}  ${avg((s) => s.earned).padStart(6)}  ${rs[0].towers.map((t) => t.kind[0] + t.path.length).join(' ')}`,
     );
   }
 }

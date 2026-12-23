@@ -4,15 +4,14 @@
  * the newest log line stay visible whichever tab is open.
  */
 import type { Sim, SimEvent, Tower } from '../game/sim';
-import { MALWARE, TOWERS, TOWER_ORDER, tierName } from '../game/data';
+import { MALWARE, ROMAN, TOWERS, TOWER_ORDER, tierName, tierOf } from '../game/data';
 import type { MalwareKind, TowerKind } from '../game/types';
 import { h, isTouch } from './dom';
 
 export const COUNTER: Record<MalwareKind, string> = {
   worm: 'Answer: Sandboxes over a long, packed route. Clusters shred them.',
   spyware: 'Answer: Inspectors, with a Jammer holding it in range. Sandbox cells land behind it.',
-  trojan: 'Answer: Inspectors catch it early when they have nothing else to read. Remotes crack it.',
-  packet: "Slowing traffic slows these too. They pay only if they make their deadline.",
+  dropper: 'Answer: Remotes crack the armor. Keep something that hits groups close behind for the worms.',
 };
 export type Tab = 'deploy' | 'asset' | 'log';
 export interface HudHooks {
@@ -55,7 +54,6 @@ export class Hud {
   private speedBtn: HTMLButtonElement;
   private next = h('div', { class: 'next' });
   private wave = h('div', { class: 'wave' });
-  private link = h('div', { class: 'link', title: 'Legitimate packets delivered, and timed out' });
   private logEl = h('div', { class: 'pane log' });
   private foot = h('div', { class: 'c-foot' });
   private bannerEl = h('div', { class: 'banner' });
@@ -63,7 +61,7 @@ export class Hud {
   private briefEl = h('div', { class: 'brief hidden' });
   private shown = -1;
   private chipsFor = -1;
-  private last = { state: '', integ: -1, link: '', repair: '?' };
+  private last = { state: '', integ: -1, repair: '?' };
   private purged = { n: 0, at: 0 };
   tab: Tab = 'deploy';
 
@@ -73,7 +71,7 @@ export class Hud {
     this.pauseBtn = sq('Pause', () => hooks.freeze(), svg(I.pause));
     this.speedBtn = sq('Speed', () => hooks.speed(), '1x');
     this.top = h('div', { class: 'top' }, sq('Menu', () => hooks.menu(), svg(I.menu)), this.pauseBtn, this.speedBtn,
-      h('div', { class: 'sector' }, h('b', {}, sim.level.name), h('span', {}, `SECTOR ${sim.level.sector}`)), h('div', { class: 'spacer' }), this.next, this.link, this.wave);
+      h('div', { class: 'sector' }, h('b', {}, sim.level.name), h('span', {}, `SECTOR ${sim.level.sector}`)), h('div', { class: 'spacer' }), this.next, this.wave);
 
     this.bitsBox = h('div', { class: 'h-cell bits', title: 'Bits: spend them on defenses' }, h('span', { class: 'lbl' }, 'Bits'), this.bitsVal);
     this.repairBtn = h('button', { class: 'btn repair', title: 'Repair the Core between waves. Costs more each time.', onclick: () => hooks.repair() }, 'Repair', this.repairCost);
@@ -145,10 +143,8 @@ export class Hud {
       case 'upgrade': this.log(`Upgraded to ${this.name(e.tower)}`); break;
       case 'waveStart': this.log(`Wave ${e.wave + 1} inbound`); break;
       case 'waveClear': this.flushPurged(); this.log(`Wave ${e.wave + 1} cleared, +${e.bonus} bits`); break;
-      case 'kill': this.purged.n++; this.purged.at = this.sim.time; if (e.m.kind === 'trojan') this.log('<b>Trojan</b> cracked, payload loose'); break;
-      case 'expose': this.log(e.by ? `${this.name(e.by)} exposed a <b>Trojan</b>` : '<b>Trojan</b> activated on the route'); break;
+      case 'kill': this.purged.n++; this.purged.at = this.sim.time; if (e.m.kind === 'dropper') this.log('<b>Dropper</b> destroyed'); break;
       case 'leak': this.log(`<b>${MALWARE[e.m.kind].name}</b> reached the Core${e.stole ? `, ${e.stole} bits stolen` : ''}`); break;
-      case 'timeout': this.log('A packet timed out, its bits are lost'); break;
       case 'repair': this.log(`Core repaired, +${e.amount} integrity`); break;
     }
   }
@@ -173,8 +169,6 @@ export class Hud {
     const rp = sim.canRepair() ? `${sim.repairCost()}|${sim.repairCost() > sim.bits}` : '';
     if (rp !== L.repair) { L.repair = rp; this.repairBtn.classList.toggle('hidden', !rp); this.repairCost.textContent = String(sim.repairCost()); this.repairBtn.classList.toggle('poor', sim.repairCost() > sim.bits); }
     for (const [kind, el] of this.cards) el.classList.toggle('poor', TOWERS[kind].cost > sim.bits);
-    const lk = `${sim.delivered}|${sim.timedOut}`;
-    if (lk !== L.link) { L.link = lk; this.link.innerHTML = `<span class="lbl">Packets</span><b>${sim.delivered}</b><small>delivered</small>${sim.timedOut ? `<i>${sim.timedOut} lost</i>` : ''}`; }
     if (this.chipsFor !== sim.waveIndex) this.preview(sim);
 
     const st = sim.result ? 'done' : sim.canStartWave() ? (sim.buildPhase ? `start${sim.waveIndex}` : `early${sim.earlyBonus()}`) : sim.waveIndex < sim.waveCount ? 'incoming' : 'final';
@@ -192,14 +186,13 @@ export class Hud {
     this.wave.innerHTML = `<span class="lbl">Wave</span><b>${sim.waveIndex}</b><em>/${sim.waveCount}</em>`;
     this.next.innerHTML = '';
     if (sim.waveIndex >= sim.waveCount) { this.next.append(h('span', { class: 'lbl' }, 'Hold the line')); return; }
-    const w = sim.level.waves[sim.waveIndex], n = new Map<MalwareKind, number>();
-    for (const g of w.groups) n.set(g.type, (n.get(g.type) ?? 0) + g.count);
+    const w = sim.level.waves[sim.waveIndex], n = new Map<MalwareKind, number>(), tier = new Map<MalwareKind, number>();
+    for (const g of w.groups) { n.set(g.type, (n.get(g.type) ?? 0) + g.count); tier.set(g.type, Math.max(tier.get(g.type) ?? 0, tierOf(g.type, sim.waveHp(g.type, sim.waveIndex, g.hp ?? 1)))); }
     this.next.append(h('span', { class: 'lbl' }, 'Next'));
-    for (const [k, c] of n) this.next.append(this.chip(k, c, this.isNew(sim, k)));
-    if (w.friendly) this.next.append(this.chip('packet', w.friendly, false));
+    for (const [k, c] of n) this.next.append(this.chip(k, c, tier.get(k)!, this.isNew(sim, k)));
   }
-  private chip(k: MalwareKind, n: number, fresh: boolean): HTMLElement {
-    return h('button', { class: `chip raised${k === 'packet' ? ' ours' : ''}${fresh ? ' new' : ''}`, title: MALWARE[k].name, onclick: () => this.showBrief(k, false) }, img(this.hooks.icon(k), 22), String(n), fresh ? h('i', {}, 'New') : null);
+  private chip(k: MalwareKind, n: number, tier: number, fresh: boolean): HTMLElement {
+    return h('button', { class: `chip raised${fresh ? ' new' : ''}`, title: `${MALWARE[k].name}, tier ${ROMAN[tier]}`, onclick: () => this.showBrief(k, false) }, img(this.hooks.icon(`${k}:${tier}`), 22), String(n), fresh ? h('i', {}, 'New') : null);
   }
   private isNew(sim: Sim, kind: MalwareKind): boolean { for (let w = 0; w < sim.waveIndex; w++) if (sim.level.waves[w].groups.some((g) => g.type === kind)) return false; return true; }
   /** Kinds in the next wave that haven't appeared earlier on this map. */
@@ -209,8 +202,8 @@ export class Hud {
 
   private briefTimer = 0;
   showBrief(kind: MalwareKind, auto: boolean): void {
-    const d = MALWARE[kind], ours = kind === 'packet';
-    this.briefEl.replaceChildren(img(this.hooks.icon(kind), 56), h('div', { class: 'b-body' }, h('span', { class: `lbl${ours ? '' : ' hot'}` }, ours ? 'Your traffic' : auto ? 'New threat' : 'Threat intel'), h('b', {}, d.name), h('p', {}, d.blurb), h('p', { class: 'ans' }, COUNTER[kind])), h('button', { class: 'x', 'aria-label': 'Dismiss', onclick: () => this.hideBrief() }, '×'));
+    const d = MALWARE[kind];
+    this.briefEl.replaceChildren(img(this.hooks.icon(kind), 56), h('div', { class: 'b-body' }, h('span', { class: 'lbl hot' }, auto ? 'New threat' : 'Threat intel'), h('b', {}, d.name), h('p', {}, d.blurb), h('p', { class: 'ans' }, COUNTER[kind])), h('button', { class: 'x', 'aria-label': 'Dismiss', onclick: () => this.hideBrief() }, '×'));
     this.briefEl.className = 'brief raised'; void this.briefEl.offsetWidth; this.briefEl.classList.add('in');
     clearTimeout(this.briefTimer); this.briefTimer = window.setTimeout(() => this.hideBrief(), 10000);
   }

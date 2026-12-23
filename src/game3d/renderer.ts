@@ -11,7 +11,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { PlacementCheck, Malware, Sim, SimEvent, Tower } from '../game/sim';
 import type { MalwareKind, TowerKind, TowerStats } from '../game/types';
-import { TOWERS } from '../game/data';
+import { MALWARE, TOWERS } from '../game/data';
 import { ROLE } from '../render3d/kit';
 import { JAMMER_COL } from '../render3d/jammer';
 import { Batch, MARK, frame as boxFrame } from '../render3d/batch';
@@ -223,22 +223,19 @@ export class Renderer {
         if (e.kind === 'rupture') { S.add(0.2, () => {}, () => S.rupture(p, e.r)); setTimeout(() => this.sound?.play('rupture', { pan: this.pan(e.x), rate: 1.25 - 0.35 * Math.min(1, e.r) }), 200); } else { S.seal(p, e.r, e.kind, dir, late); snd?.play(e.kind === 'small' || e.kind === 'mine' ? 'sealSmall' : 'seal', { pan: this.pan(e.x), rate: e.kind === 'rail' ? 1.2 : 1 }); }
         break;
       }
-      case 'expose': this.packets.unmask(e.m, S); snd?.play('expose', { pan: this.pan(e.m.x) }); break;
       case 'kill': {
         this.packets.shatter(e.m, S, this.batch);
         const p = this.at(e.m), [x, y] = this.project(p.x, p.y, p.z); this.tokens.bits(x, y, e.m.reward, this.L.cell * 1.5);
         snd?.play('kill', { pan: this.pan(p.x), rate: 0.9 + Math.random() * 0.3 }); break;
       }
       case 'burst': snd?.play('burst', { pan: this.pan(e.m.x) }); break;
-      case 'deliver': { this.board!.feedCore(); const p = this.at(e.m), [x, y] = this.project(p.x, p.y, p.z); this.tokens.bits(x, y, e.bits, this.L.cell); snd?.play('deliver'); break; }
-      case 'timeout': { const p = this.at(e.m); S.shards(p, 8, 0.7, 0.018, _c.copy(ICE).multiplyScalar(0.35).clone(), 1); snd?.play('timeout'); break; }
       case 'leak': {
         this.board!.hitCore(); S.shake = Math.max(S.shake, 0.09); snd?.play(e.stole ? 'steal' : 'alarm');
         S.shards(this.at(e.m), 14, 2, 0.025, HOT, 1.6);
         if (e.stole) { const [x, y] = this.project(this.board!.coreX, 1.2, this.board!.coreZ); this.tokens.bits(x, y, e.stole, 1, true); }
         this.atmo.classList.remove('hit'); void this.atmo.offsetWidth; this.atmo.classList.add('hit'); break;
       }
-      case 'spawn': { const m = sim.malware[sim.malware.length - 1]; this.board!.spawn(e.port, !!m && m.friendly); break; }
+      case 'spawn': this.board!.spawn(e.port); break;
       case 'route': this.board!.setRoutes(sim.routes); snd?.play('reroute'); break;
       case 'repair': { this.board!.feedCore(); const b = this.board!, C = new THREE.Vector3(b.coreX, 0, b.coreZ); S.add(0.9, (_, k) => boxFrame(this.batch, _v.copy(C).setY(0.05 + 1.1 * k), 1.9, 0.02, 1.9, 0, 0.008, ICE, 2 * (1 - k))); snd?.play('upgrade'); break; }
       case 'mine': if (!e.on) this.shots.shards(_v.set(e.mine.x, 0.16, e.mine.y), 3, 0.6, 0.012, ROLE.area, 1); break;
@@ -397,16 +394,15 @@ export class Renderer {
 
   /* ---------------------------------------------------------------- icons */
 
-  /** A tower or packet rendered alone, as an image for the UI. */
+  /** A tower, or a hostile at a tier ('worm:3'; no tier means its highest), rendered alone as an image for the UI. */
   icon(key: string): string {
     const had = this.icons.get(key); if (had) return had;
     const gl = this.gl, S = new THREE.Scene(), size = 160, cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 40), bg = this.scene.background;
     S.environment = this.scene.environment; S.environmentIntensity = 1.1;
     const k = new THREE.DirectionalLight('#f4f7ff', 3.4); k.position.set(-4, 7, 6); S.add(k, new THREE.HemisphereLight('#b8cbe0', '#0a0c10', 0.8));
     let y = 0.42, r = 0.68;
-    const malware = ['worm', 'spyware', 'trojan', 'packet'].includes(key);
-    const pk = malware ? new Packets() : null;
-    if (pk) { pk.sample(key as MalwareKind); S.add(pk.group); y = FLY; r = { trojan: 0.43, packet: 0.2, worm: 0.33, spyware: 0.3 }[key as MalwareKind]; } else {
+    const [name, tier] = key.split(':'), foe = MALWARE[name as MalwareKind], pk = foe ? new Packets() : null;
+    if (pk) { r = pk.sample(foe.kind, tier ? +tier : foe.maxTier); S.add(pk.group); y = FLY; } else {
       const m = buildModel(key); m.root.rotation.y = 0;
       for (let i = 0; i < 40; i++) m.update(1 / 20, i / 20, []);
       m.root.traverse((o) => { const q = (o as THREE.Mesh).material as THREE.Material | undefined; if (q && !Array.isArray(q) && q.type === 'ShaderMaterial' && key.startsWith('jammer')) o.visible = false; });
@@ -448,4 +444,4 @@ export class Renderer {
   }
   get stats(): { calls: number; tris: number; ratio: number } { return { calls: this.gl.info.render.calls, tris: this.gl.info.render.triangles, ratio: this.ratio }; }
 }
-const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _c = new THREE.Color();
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3();
