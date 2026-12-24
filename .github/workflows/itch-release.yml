@@ -1,0 +1,60 @@
+name: itch.io release
+on:
+  push:
+    branches: ['claude/cyber-tower-defense-brief-v3j30c']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: itch-html5
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    if: ${{ github.ref_name == github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Build browser release
+        run: |
+          npm ci
+          npm test
+          npm run build
+          mkdir -p "$RUNNER_TEMP/itch-build"
+          cp -a dist/. "$RUNNER_TEMP/itch-build/"
+          test -s "$RUNNER_TEMP/itch-build/index.html"
+      - name: Archive browser release
+        uses: actions/upload-artifact@v4
+        with:
+          name: itch-html5
+          path: ${{ runner.temp }}/itch-build
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: build
+    if: ${{ vars.ITCH_TARGET != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: itch-html5
+          path: ${{ runner.temp }}/itch-build
+      - name: Install official butler
+        run: |
+          curl -fsSL https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default -o "$RUNNER_TEMP/butler.zip"
+          unzip -q "$RUNNER_TEMP/butler.zip" -d "$RUNNER_TEMP/butler"
+          chmod +x "$RUNNER_TEMP/butler/butler"
+      - name: Update existing HTML5 channel
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+        run: |
+          test -n "$BUTLER_API_KEY"
+          test -s "$RUNNER_TEMP/itch-build/index.html"
+          "$RUNNER_TEMP/butler/butler" push "$RUNNER_TEMP/itch-build" "$ITCH_TARGET" --userversion "$GITHUB_SHA"
+          "$RUNNER_TEMP/butler/butler" status "$ITCH_TARGET"
