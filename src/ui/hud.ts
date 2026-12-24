@@ -27,7 +27,6 @@ const img = (src: string, size: number) => h('img', { src, width: size, height: 
 const svg = (d: string) => { const s = h('span', { class: 'ico' }); s.innerHTML = `<svg viewBox="0 0 16 16" fill="currentColor">${d}</svg>`; return s; };
 const I = {
   menu: '<rect x="2" y="3" width="12" height="1.8"/><rect x="2" y="7.1" width="12" height="1.8"/><rect x="2" y="11.2" width="12" height="1.8"/>',
-  pause: '<rect x="3.5" y="3" width="3" height="10"/><rect x="9.5" y="3" width="3" height="10"/>',
 };
 
 export class Hud {
@@ -48,7 +47,6 @@ export class Hud {
   private goT = h('span', { class: 'go-t' });
   private goS = h('span', { class: 'go-s' });
   private goF = h('i', { class: 'go-f' });
-  private pauseBtn: HTMLButtonElement;
   private speedBtn: HTMLButtonElement;
   private next = h('div', { class: 'next' });
   private wave = h('div', { class: 'wave' });
@@ -66,9 +64,8 @@ export class Hud {
   constructor(private root: HTMLElement, private sim: Sim, private hooks: HudHooks) {
     root.innerHTML = '';
     const sq = (label: string, fn: () => void, ...kids: (Node | string)[]) => h('button', { class: 'btn sq', 'aria-label': label, title: label, onclick: fn }, ...kids);
-    this.pauseBtn = sq('Pause', () => hooks.menu(), svg(I.pause));
     this.speedBtn = sq('Speed', () => hooks.speed(), '1x');
-    this.top = h('div', { class: 'top' }, sq('Menu', () => hooks.menu(), svg(I.menu)), this.pauseBtn, this.speedBtn,
+    this.top = h('div', { class: 'top' }, sq('Menu', () => hooks.menu(), svg(I.menu)), this.speedBtn,
       h('div', { class: 'sector' }, h('b', {}, sim.level.name), h('span', {}, `SECTOR ${sim.level.sector}`)), h('div', { class: 'spacer' }), this.next, this.wave);
 
     this.bitsBox = h('div', { class: 'h-cell bits', title: 'Bits: spend them on defenses' }, h('span', { class: 'lbl' }, 'Bits'), this.bitsVal);
