@@ -7,7 +7,7 @@ class Ctx {
   /** iOS: the context comes back interrupted, or claims to run. */
   state = 'running'; currentTime = 0; sampleRate = 100; destination = {}; onstatechange: (() => void) | null = null; resumed = 0; started = 0;
   constructor() { Ctx.made.push(this); }
-  private node(): unknown { const p = { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} }; const n = { threshold: p, ratio: p, gain: p, frequency: p, Q: p, pan: p, detune: p, delayTime: p, connect: (x: unknown) => x, start: () => { this.started++; }, stop() {} }; return n; }
+  private node(): unknown { const p = { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {} }; const n = { threshold: p, ratio: p, gain: p, frequency: p, Q: p, pan: p, detune: p, delayTime: p, connect: (x: unknown) => x, start: () => { this.started++; }, stop() {} }; return n; }
   createDynamicsCompressor = () => this.node(); createGain = () => this.node(); createOscillator = () => this.node(); createBiquadFilter = () => this.node(); createDelay = () => this.node(); createBufferSource = () => this.node();
   createBuffer = (_: number, n: number) => ({ getChannelData: () => new Float32Array(n) });
   resume = async () => { this.resumed++; }; suspend = async () => { this.state = 'suspended'; }; close = async () => { this.state = 'closed'; };
@@ -35,6 +35,7 @@ describe('sound after the app was in the background', () => {
     expect(a.resumed).toBe(1);
     tap();
     expect(Ctx.made.length).toBe(2);
+    vi.advanceTimersByTime(100); // it fades out first, so it doesn't pop
     expect(a.state).toBe('closed');
     const n2 = Ctx.made[1].started; expect(n2).toBeGreaterThan(5); // the ambience came back with it
     s.play('click'); // its clock starts at 0 again: the old one's times must not mute it

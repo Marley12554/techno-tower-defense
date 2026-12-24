@@ -136,6 +136,15 @@ export function buildMerged(key: string, build: () => Tower3D): Tower3D {
 const EMPTY = new THREE.BufferGeometry();
 EMPTY.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)); EMPTY.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
 
+/** Frees a tower's own graphics memory. What its type shares (the merged geometry) stays for the next one. */
+export function freeModel(tower: Tower3D): void {
+  const shared = new Set<THREE.BufferGeometry>([EMPTY]); for (const r of cache.values()) for (const g of r.groups) shared.add(g.geo);
+  tower.root.traverse((o) => {
+    const m = o as THREE.Mesh; if (m.geometry && !shared.has(m.geometry)) m.geometry.dispose();
+    for (const mt of Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) for (const v of [...Object.values(mt), ...Object.values((mt as THREE.ShaderMaterial).uniforms ?? {}).map((u) => (u as { value: unknown }).value)]) if (v && (v as THREE.CanvasTexture).isCanvasTexture) (v as THREE.Texture).dispose();
+  });
+}
+
 /** Merges everything under a group that never moves (board scenery) into one mesh per material. */
 export function mergeStatic(root: THREE.Object3D): void {
   root.updateMatrixWorld(true);

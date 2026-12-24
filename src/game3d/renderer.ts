@@ -22,7 +22,7 @@ import type { Sound } from '../ui/audio';
 import { Board3D } from './board3d';
 import { FLY, Packets } from './packets';
 import { Tokens } from './tokens';
-import { MODELS, buildModel, hologram, modelKey, prepareModel } from './models';
+import { MODELS, buildModel, freeModel, hologram, modelKey, prepareModel } from './models';
 import { computeLayout, type Layout } from './layout';
 
 export interface Ghost { kind: TowerKind; x: number; y: number; cell: [number, number] | null; check: PlacementCheck | null }
@@ -34,6 +34,8 @@ const ELEV = THREE.MathUtils.degToRad(50);
 /** The victory: seconds of slow motion, when the Core lets go, and the notes the defenses answer with. */
 const SLOW = 0.55, BLAST = 1.15, SCALE = [1, 1.122, 1.26, 1.5, 1.682, 2, 2.245, 2.52, 3];
 interface Finale { t: number; lit: Set<Tower>; out: boolean }
+/** The title's towers (`HeroDirector`), at their top tiers. */
+export const HERO_CAST = ['i4', 'r2', 'j4', 'c2'].map((k) => modelKey(({ i: 'inspector', r: 'sandbox', j: 'jammer', c: 'sandbox' } as const)[k[0] as 'i'], k[0] === 'r' || k[0] === 'c' ? ['s2', k[0] + '1', k] : ['', '', k]));
 export const COLOR: Record<TowerKind, THREE.Color> = { inspector: ROLE.dmg, jammer: JAMMER_COL, sandbox: ROLE.area };
 const ICE = ROLE.ice, HOT = ROLE.hot;
 
@@ -63,7 +65,7 @@ export class Renderer {
   private shots = new ShotFx(this.batch);
   private towers = new Map<Tower, TView>();
   private ghosts = new Map<TowerKind, ReturnType<typeof hologram>>();
-  private gone: { root: THREE.Object3D; t: number }[] = [];
+  private gone: { model: Tower3D; t: number }[] = [];
   private frameNo = 0;
   /** How much has gone off in the last moments; blasts dim each other. */
   private flash = 0;
@@ -134,7 +136,11 @@ export class Renderer {
     Object.assign(S.shadow.camera, { left: -w, right: w, top: w * 0.75, bottom: -w * 0.75, near: 1, far: 30 }); S.shadow.camera.updateProjectionMatrix();
     this.gl.shadowMap.needsUpdate = true;
   }
-  private size(): void {
+  /** Asks for a new canvas size. Resizing a canvas wipes it, so it waits for the next draw: never between a frame and the screen. */
+  private size(): void { this.resized = true; this.place(0, 0); }
+  private resized = false;
+  private applySize(): void {
+    this.resized = false;
     const L = this.L;
     this.gl.setPixelRatio(this.ratio); this.gl.setSize(L.w, L.h, false);
     this.composer.setPixelRatio(this.ratio); this.composer.setSize(L.w, L.h);
@@ -175,8 +181,8 @@ export class Renderer {
   private load(sim: Sim): void {
     this.fin = null; this.push = 0;
     if (this.board) { this.scene.remove(this.board.root); this.board.dispose(); }
-    for (const v of this.towers.values()) this.scene.remove(v.model.root);
-    for (const g of this.gone) this.scene.remove(g.root);
+    for (const v of this.towers.values()) this.discard(v.model);
+    for (const g of this.gone) this.discard(g.model);
     this.towers.clear(); this.gone = []; this.packets.state.clear(); this.shots.clear(); this.tokens.clear();
     this.batch.bounds.set(-0.25, -0.25, sim.board.cols + 0.25, sim.board.rows + 0.25);
     this.board = new Board3D(sim.board); this.scene.add(this.board.root);
@@ -188,20 +194,41 @@ export class Renderer {
   enter(): void { this.intro = 1; this.fresh(); }
 
   /** Works out one more model's recipe; call while idle. Returns false once all are ready. */
-  warm(): boolean { const k = MODELS[this.warmed]; if (!k) return false; prepareModel(k); this.warmed++; return true; }
+  warm(): boolean {
+    const next = HERO_CAST.find((k) => !this.cast.has(k)); if (next) { this.stage(next); return true; }
+    const k = MODELS[this.warmed]; if (!k) return false; prepareModel(k); this.warmed++; return true;
+  }
   private warmed = 0;
 
   /* --------------------------------------------------------------- events */
 
   private at(m: Malware): THREE.Vector3 { return this.packets.at(m); }
+  /** Takes a model off the board and frees its graphics memory. The title's cast is kept for next time. */
+  private discard(m: Tower3D): void {
+    this.scene.remove(m.root);
+    for (const c of this.cast.values()) if (c === m) return;
+    freeModel(m);
+  }
+  /** The title's towers, built before they're needed so putting one up costs nothing. */
+  private cast = new Map<string, Tower3D>();
+  /** Builds a model for the title and gets it onto the GPU. Call while nothing is moving. */
+  private stage(key: string): void {
+    const m = buildModel(key); this.scene.add(m.root);
+    m.update(1 / 60, this.now, []); m.root.position.set(this.center[0], 0, this.center[1]); // drawn once, out of sight, so nothing is left to upload
+    const out = new THREE.WebGLRenderTarget(8, 8); this.gl.shadowMap.needsUpdate = true; this.gl.setRenderTarget(out); this.gl.render(this.scene, this.camera); this.gl.setRenderTarget(null); out.dispose();
+    this.gl.shadowMap.needsUpdate = true; this.scene.remove(m.root); this.cast.set(key, m);
+  }
+  /** Whether a tower can go up without a hitch. */
+  ready(k: number): boolean { return this.cast.has(HERO_CAST[k]); }
+
   private view(t: Tower): TView {
     let v = this.towers.get(t);
     const key = modelKey(t.kind, t.path);
     if (v && v.key === key) return v;
-    const model = buildModel(key);
+    const model = (this.hero && this.cast.get(key)) || buildModel(key);
     model.root.position.set(t.cx + 0.5, 0, t.cy + 0.5);
     this.scene.add(model.root);
-    if (v) { this.scene.remove(v.model.root); model.alert = v.model.alert; v.model = model; v.key = key; } else this.towers.set(t, (v = { t, key, model, fired: false, age: 0, up: 0, far: null }));
+    if (v) { this.discard(v.model); model.alert = v.model.alert; v.model = model; v.key = key; } else this.towers.set(t, (v = { t, key, model, fired: false, age: 0, up: 0, far: null }));
     return v;
   }
 
@@ -211,9 +238,10 @@ export class Renderer {
       case 'place': {
         this.view(e.tower); this.link(sim, e.tower); snd?.play('place'); this.gl.shadowMap.needsUpdate = true; break;
       }
-      case 'upgrade': { const v = this.view(e.tower); v.up = 1; snd?.play('upgrade'); this.link(sim, e.tower); break; }
+      case 'upgrade': { const v = this.view(e.tower); if (v.age === 0) break; /* placed at this tier: it comes online once */ v.up = 1; if (v.age > 0.26) v.age = Math.max(v.age, 0.75); // one scan at a time
+         snd?.play('upgrade'); this.link(sim, e.tower); break; }
       case 'sell': {
-        const v = this.towers.get(e.tower); if (v) { this.towers.delete(e.tower); this.gone.push({ root: v.model.root, t: 0 }); }
+        const v = this.towers.get(e.tower); if (v) { this.towers.delete(e.tower); this.gone.push({ model: v.model, t: 0 }); }
         const x = e.tower.cx + 0.5, z = e.tower.cy + 0.5; S.shards(_v.set(x, 0.3, z), 16, 1.5, 0.02, COLOR[e.tower.kind], 1.3);
         const [px, py] = this.project(x, 0.4, z); this.tokens.bits(px, py, e.refund, 1); snd?.play('sell'); break;
       }
@@ -301,10 +329,12 @@ export class Renderer {
     const B = this.batch, t = this.now;
     this.flash *= Math.exp(-dt * 2.2); B.gain = 1 / (1 + 0.55 * Math.max(0, this.flash - 0.9));
     if (this.stale) this.resize(sim);
+    if (this.resized) this.applySize();
     if (this.intro > 0) this.intro = Math.max(0, this.intro - realDt / 1.5);
     this.packets.lean = FLY / Math.tan(this.hero ? this.hero.elev : ELEV);
     this.packets.update(sim, dt, t, this.shots, B);
 
+    let landing = false;
     for (const tw of sim.towers) {
       const v = this.view(tw), M = v.model, x = tw.cx + 0.5, z = tw.cy + 0.5;
       v.age += realDt;
@@ -319,14 +349,15 @@ export class Renderer {
         if (u > 0) this.shots.charge((M as Blockout).muzzles()[0], u * (tw.stats.rail ? 1 : 0.55), t, tw.stats.rail ? 1 : 0.2);
       }
       // coming online: the machine drops in and seats itself, then a scan line climbs it
+      landing ||= v.age < 0.3;
       const q = Math.min(1, v.age / 0.26), drop = (1 - q) ** 2;
       M.root.position.y = 0.55 * drop; M.root.scale.setScalar(fitOf(v.key) * (0.86 + 0.14 * q) * (1 + 0.05 * v.up * v.up));
       B.mark(x, z, 0.95, 1, MARK.disc, COLOR[tw.kind], 0.34 * q, 0.012); // its light pools on the board, so it stands apart from the hardware round it
       v.up = Math.max(0, v.up - realDt * 1.8);
       const scan = v.up > 0 ? 1 - v.up : v.age < 0.75 ? v.age / 0.75 : 1;
-      if (scan < 1) { boxFrame(B, _v.set(x, 0.05 + 1.05 * scan, z), 0.94, 0.012, 0.94, 0, 0.007, COLOR[tw.kind], 2.4 * (1 - scan * 0.7)); B.mark(x, z, 0.4 + 0.45 * scan, 0.07, MARK.ring, COLOR[tw.kind], 1.2 * (1 - scan) ** 1.5, 0.03); }
+      if (scan < 1) { boxFrame(B, _v.set(x, 0.05 + 0.8 * scan, z), 0.94, 0.012, 0.94, 0, 0.007, COLOR[tw.kind], 2.4 * (1 - scan) ** 0.7); B.mark(x, z, 0.4 + 0.45 * scan, 0.07, MARK.ring, COLOR[tw.kind], 1.2 * (1 - scan) ** 1.5, 0.03); }
     }
-    for (const g of this.gone) { g.t += realDt * 5; g.root.scale.setScalar(FIT * Math.max(0.01, 1 - g.t)); if (g.t >= 1) this.scene.remove(g.root); }
+    for (const g of this.gone) { g.t += realDt * 5; g.model.root.scale.setScalar(FIT * Math.max(0.01, 1 - g.t)); if (g.t >= 1) this.discard(g.model); }
     this.gone = this.gone.filter((g) => g.t < 1);
     for (const m of sim.mines) this.shots.mine(m.x, m.y, m.r, m.age, m.life / Math.max(0.01, m.life + m.age), m.id);
 
@@ -336,7 +367,7 @@ export class Renderer {
     this.shots.update(dt);
     B.flush(t);
     const k = this.shots.shake; this.place(k ? Math.sin(t * 61) * k : 0, k ? Math.sin(t * 47 + 1) * k : 0);
-    if (this.frameNo % 3 === 0) this.gl.shadowMap.needsUpdate = true;
+    if (this.frameNo % 3 === 0 || landing) this.gl.shadowMap.needsUpdate = true; // a tower dropping in keeps its shadow under it
     this.gl.info.reset();
     if (!this.blind) this.composer.render();
     this.tokens.draw(realDt, this.note(sim, view));
@@ -453,9 +484,9 @@ export class Renderer {
     S.environment = this.scene.environment; S.environmentIntensity = 1.1;
     const k = new THREE.DirectionalLight('#f4f7ff', 3.4); k.position.set(-4, 7, 6); S.add(k, new THREE.HemisphereLight('#b8cbe0', '#0a0c10', 0.8));
     let y = 0.42, r = 0.68;
-    const [name, tier] = key.split(':'), foe = MALWARE[name as MalwareKind], pk = foe ? new Packets() : null;
+    const [name, tier] = key.split(':'), foe = MALWARE[name as MalwareKind], pk = foe ? new Packets() : null; let model: Tower3D | null = null;
     if (pk) { r = pk.sample(foe.kind, tier ? +tier : foe.maxTier); S.add(pk.group); y = FLY; } else {
-      const m = buildModel(key); m.root.rotation.y = 0;
+      const m = (model = buildModel(key)); m.root.rotation.y = 0;
       for (let i = 0; i < 40; i++) m.update(1 / 20, i / 20, []);
       m.root.traverse((o) => { const q = (o as THREE.Mesh).material as THREE.Material | undefined; if (q && !Array.isArray(q) && q.type === 'ShaderMaterial' && key.startsWith('jammer')) o.visible = false; });
       S.add(m.root); m.root.updateMatrixWorld(true);
@@ -467,7 +498,9 @@ export class Renderer {
     const old = gl.getPixelRatio(); gl.setPixelRatio(1); gl.setSize(size, size, false); gl.setRenderTarget(null); gl.setClearColor(0, 0); this.scene.background = bg;
     gl.clear(); gl.render(S, cam);
     const c = document.createElement('canvas'); c.width = c.height = size; c.getContext('2d')!.drawImage(gl.domElement, 0, 0);
-    gl.setPixelRatio(old); gl.setSize(this.L.w, this.L.h, false);
+    gl.setPixelRatio(old); gl.setSize(this.L.w, this.L.h, false); this.resized = true;
+    if (this.board) queueMicrotask(() => { if (this.resized) { this.applySize(); this.composer.render(); } }); // this used the game's canvas: put the picture back before it's shown
+    if (model) freeModel(model); pk?.free();
     const url = c.toDataURL(); this.icons.set(key, url);
     return url;
   }

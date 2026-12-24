@@ -68,7 +68,7 @@ export class Play {
     renderer.resize(this.sim);
     renderer.sound = demo ? null : getSound();
     if (demo) {
-      this.bot = new HeroDirector();
+      this.bot = new HeroDirector((k) => this.renderer.ready(k));
     } else {
       this.hud = new Hud(root, this.sim, {
         menu: () => this.requestPause(),
@@ -96,7 +96,7 @@ export class Play {
     }
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
-    if (import.meta.env.DEV && !demo) {
+    if (import.meta.env.DEV) {
       // Test hook for the screenshot script: board geometry and the live sim.
       (window as unknown as { __ttd: () => unknown }).__ttd = () => ({ ...this.renderer.L, play: this });
       (window as unknown as { __sim: Sim }).__sim = this.sim;
@@ -523,7 +523,7 @@ export class Play {
   private restartDemo(): void {
     const s = new Sim(this.sim.level, ((Math.random() * 1e6) | 0) + 1);
     (this as { sim: Sim }).sim = s;
-    this.bot = new HeroDirector();
+    this.bot = new HeroDirector((k) => this.renderer.ready(k));
     this.endAt = 0; this.ended = false;
     this.renderer.resize(s);
   }

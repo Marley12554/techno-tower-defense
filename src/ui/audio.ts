@@ -12,6 +12,8 @@ export class Sound {
   private ctx: AudioContext | null = null;
   private out: GainNode | null = null;
   private comp: DynamicsCompressorNode | null = null;
+  /** Everything passes through here, so the whole sound can fade out before it's stopped: cutting it mid-wave pops. */
+  private master: GainNode | null = null;
   noise: AudioBuffer | null = null;
   private last = new Map<string, number>();
   private on = true;
@@ -46,19 +48,26 @@ export class Sound {
   unlock(e?: Event): void {
     // a finger landing doesn't count as a gesture on iOS, lifting it does
     const counts = !!e && (e.type !== 'pointerdown' || (e as PointerEvent).pointerType === 'mouse');
-    if (this.ctx && this.stale && counts) { const old = this.ctx; this.ctx = null; old.onstatechange = null; void old.close().catch(() => {}); }
+    if (this.ctx && this.stale && counts) { const old = this.ctx; this.fade(0, 0.02); this.ctx = null; old.onstatechange = null; setTimeout(() => void old.close().catch(() => {}), 60); }
     if (!this.ctx) this.build(); else this.wake();
   }
 
   private sleep(): void {
     if (!this.ctx) return;
     this.stale = true;
-    if (this.ctx.state === 'running') void this.ctx.suspend().catch(() => {});
+    this.fade(0, 0.02);
+    setTimeout(() => { if (document.hidden && this.ctx?.state === 'running') void this.ctx.suspend().catch(() => {}); }, 80);
+  }
+  private fade(to: number, over: number): void {
+    const g = this.master?.gain, t = this.ctx?.currentTime ?? 0; if (!g) return;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(to, t + over);
   }
 
   /** Any state but running: iOS has its own, "interrupted", besides "suspended". */
   private wake(): void {
-    if (this.ctx && !document.hidden && this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+    if (!this.ctx || document.hidden) return;
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+    if (this.master && this.master.gain.value < 1) this.fade(1, 0.15);
   }
 
   private build(): void {
@@ -69,19 +78,20 @@ export class Sound {
     this.born = performance.now();
     this.last.clear(); // its clock starts over
     ctx.onstatechange = () => { if ((ctx.state as string) === 'interrupted') this.stale = true; }; // a call, Siri, another app's audio
+    const master = this.master = ctx.createGain(); master.connect(ctx.destination);
     this.comp = ctx.createDynamicsCompressor();
     this.comp.threshold.value = -14;
     this.comp.ratio.value = 6;
     this.out = ctx.createGain();
     this.out.gain.value = 0.55;
-    this.out.connect(this.comp).connect(ctx.destination);
+    this.out.connect(this.comp).connect(master);
     const len = Math.floor(ctx.sampleRate * 0.6);
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    this.amb = new Ambience(ctx, ctx.destination); // past the compressor, so effects don't make it pump
+    this.amb = new Ambience(ctx, master); // past the compressor, so effects don't make it pump
     this.amb.set(this.mood, this.depth);
-    this.hum = new Hum(ctx, ctx.destination);
+    this.hum = new Hum(ctx, master);
     this.level();
     if (ctx.state !== 'running') void ctx.resume().catch(() => {});
   }

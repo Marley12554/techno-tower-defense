@@ -153,11 +153,14 @@ export class Packets {
     this.group.add(this.shadow.mesh, ...this.shapes.map((s) => s.mesh));
   }
 
+  /** Lets go of its graphics memory. */
+  free(): void { for (const l of [this.shadow, ...this.shapes]) { l.mesh.geometry.dispose(); (l.mesh.material as THREE.Material).dispose(); } }
+
   /** Draws one hostile at the origin, for an icon. Returns how much room it needs. */
   sample(kind: MalwareKind, tier: number): number {
     const k = kind === 'worm' ? (tier - 1) * 0.09 : 0; // centered on its length, not its head
     const m = { kind, x: Math.sin(0.9) * k, y: Math.cos(0.9) * k, ox: 0, oy: 0, dir: 0, hp: 1, maxHp: 1, tier, slow: 0, amp: 1 } as unknown as Malware;
-    const p = this.get(m), none = { mark() {}, line() {}, glow() {} } as unknown as Batch; p.shown = 1; p.seed = 0.31; p.spin = 0.5; p.yaw = 0.9; this.lit = 1.7;
+    const p = this.get(m), none = { mark() {}, line() {}, glow() {} } as unknown as Batch; p.shown = 1; p.seed = 0.31; p.spin = 0.5; p.yaw = 0.9; this.lit = tier > 4 ? 1.7 : 0.94;
     this.one(m, p, 0, 0.3, null as unknown as ShotFx, none); for (const s of this.shapes) s.flush();
     p.pos.set(0, FLY, 0);
     return kind === 'worm' ? 0.17 + tier * 0.055 : STAGES[kind][tier - 1].size * (kind === 'spyware' ? (tier > 1 ? 2 : 1.3) : 1.55);

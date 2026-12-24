@@ -1,40 +1,59 @@
 /**
- * The bed under the sound effects: a slow chord whose voices swell in and out, sparse data blips, and a pulse while an
- * attack is on. No steady noise: a hiss of "server room air" just sounded like a fan running. Synthesized, never looping the same way twice. Notes sit in A minor / C major, like the effects, and
- * between about 130 and 900 Hz, since a phone's speaker plays nothing much below that.
+ * The bed under the sound effects: slow chords, a short clean melody of single notes, and a pulse while an attack is on.
+ * Everything is written on one grid of steps, so the chord, the melody and the pulse always agree on the beat and on which
+ * chord is sounding. Chords cross-fade (sliding from one to the next sounded like a siren). No steady noise: a hiss of
+ * "server room air" just sounded like a fan. A minor / C major, plain triads, between about 160 and 1050 Hz, since a
+ * phone's speaker plays nothing much below that.
  */
 export type Mood = 'title' | 'build' | 'wave' | 'lost' | 'won';
 
 interface Scene {
-  /** Chords as MIDI notes, held `hold` seconds each. */
-  chords: number[][]; hold: number;
+  /** Chords as MIDI notes, low to high, one per bar of 16 steps, neighbors sharing notes. */
+  chords: number[][];
+  /** Seconds per step. */
+  step: number;
   /** Level of the chord, and how bright it is (Hz). */
   pad: number; bright: number;
-  /** Blips: level, and the longest gap between them in seconds. 0 = none. */
-  blip: number; gap: number;
+  /** Level of the melody, and the chance that a bar has one. */
+  tune: number; often: number;
   /** Level of the pulse. 0 = none. */
   pulse: number;
 }
+const Am = [57, 60, 64, 69], F = [57, 60, 65, 69], C = [55, 60, 64, 67], G = [55, 59, 62, 67], Dm = [57, 62, 65, 69], E = [56, 59, 64, 68], Em = [55, 59, 64, 67], C2 = [60, 64, 67, 72], F2 = [60, 65, 69, 72], G2 = [59, 62, 67, 71];
 const SCENES: Record<Mood, Scene> = {
-  title: { chords: [[57, 60, 64, 71], [53, 60, 64, 69], [55, 60, 64, 67], [52, 59, 62, 67]], hold: 8, pad: 0.075, bright: 950, blip: 0.07, gap: 2.6, pulse: 0 },
-  build: { chords: [[57, 64, 69, 71], [53, 60, 67, 69], [57, 62, 64, 69], [55, 59, 64, 69]], hold: 10, pad: 0.05, bright: 720, blip: 0.05, gap: 3.6, pulse: 0 },
-  wave: { chords: [[57, 60, 64, 67], [58, 62, 65, 69], [57, 60, 64, 69], [56, 59, 64, 65]], hold: 5, pad: 0.048, bright: 850, blip: 0, gap: 4, pulse: 0.075 },
-  lost: { chords: [[52, 57, 58, 63], [51, 57, 58, 64], [50, 56, 57, 63]], hold: 7, pad: 0.085, bright: 620, blip: 0.045, gap: 5, pulse: 0 },
-  won: { chords: [[60, 64, 67, 74], [65, 69, 72, 76], [55, 62, 67, 71]], hold: 7, pad: 0.065, bright: 1300, blip: 0.07, gap: 2.2, pulse: 0 },
+  title: { chords: [Am, F, C, G], step: 0.5, pad: 0.075, bright: 950, tune: 0.06, often: 1, pulse: 0 },
+  build: { chords: [F, C, Am, G], step: 0.6, pad: 0.052, bright: 760, tune: 0.045, often: 0.7, pulse: 0 },
+  wave: { chords: [Am, F, Dm, E], step: 0.32, pad: 0.05, bright: 850, tune: 0, often: 0, pulse: 0.075 },
+  lost: { chords: [Am, Em, Dm, Am], step: 0.55, pad: 0.066, bright: 560, tune: 0.035, often: 0.5, pulse: 0 },
+  won: { chords: [C2, F2, C2, G2], step: 0.44, pad: 0.065, bright: 1300, tune: 0.06, often: 1, pulse: 0 },
 };
-const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12), rnd = (a: number, b: number) => a + Math.random() * (b - a);
+/** Phrases: [step, which note of the chord (an octave up)]. A few notes each, on the beat, with room to ring. */
+const PHRASES: [number, number][][] = [
+  [[0, 3], [4, 2], [8, 1]],
+  [[0, 1], [4, 2], [6, 3], [12, 2]],
+  [[4, 2], [8, 3]],
+  [[0, 2], [2, 3], [8, 1]],
+  [[0, 3], [8, 2], [12, 1]],
+];
+const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 /** Everything, against the effects. */
 const LOUD = 2;
-/** One pulse step, and which steps of a bar sound. */
-const STEP = 0.32, BEAT = [1, 0, 0, 0.7, 0, 0, 0.85, 0];
+const BAR = 16, BEAT = [1, 0, 0, 0.7, 0, 0, 0.85, 0];
+interface Bank { outs: GainNode[]; osc: OscillatorNode[][] }
 
 export class Ambience {
   private bus: GainNode;
   private pad: GainNode; private low: BiquadFilterNode; private echo: DelayNode;
-  private voices: OscillatorNode[][] = [];
+  /** Two sets of voices: one sounds the chord, the other takes the next. */
+  private banks: Bank[] = [];
+  private on = 0;
   private mood: Mood = 'title';
   private k = 0;
-  private chord = 0; private chordAt = 0; private blipAt = 0; private stepAt = 0; private step = 0;
+  private started = false;
+  /** The next step to write, and when it falls. */
+  private step = 0; private at = 0;
+  private notes = Am; private changed = 0;
+  private phrase: [number, number][] = []; private said = -1;
 
   constructor(private ctx: BaseAudioContext, out: AudioNode) {
     const c = ctx, now = c.currentTime, gain = (v: number, to: AudioNode) => { const g = c.createGain(); g.gain.value = v; g.connect(to); return g; };
@@ -42,26 +61,35 @@ export class Ambience {
     const lfo = (rate: number, depth: number, p: AudioParam) => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = rate; g.gain.value = depth; o.connect(g); g.connect(p); o.start(now); };
     this.bus = gain(0, out);
     this.pad = gain(0, this.bus);
-    this.low = filter('lowpass', 700, 0.6, this.pad); lfo(0.07, 180, this.low.frequency);
-    for (let v = 0; v < 4; v++) {
-      const g = gain(0.25, this.low); lfo(0.05 + v * 0.023, 0.17, g.gain); // voices swell in and out against each other
-      this.voices.push((['triangle', 'sawtooth'] as const).map((type, i) => { const o = c.createOscillator(); o.type = type; o.detune.value = i ? 1.5 : -1.5; o.connect(i ? gain(0.3, g) : g); o.start(now); return o; }));
+    this.low = filter('lowpass', 700, 0.6, this.pad); lfo(0.07, 150, this.low.frequency);
+    const swell = [0, 1, 2, 3].map((v) => { const g = gain(0.25, this.low); lfo(0.05 + v * 0.023, 0.13, g.gain); return g; }); // voices swell in and out against each other
+    for (let b = 0; b < 2; b++) {
+      const osc: OscillatorNode[][] = [], outs: GainNode[] = [];
+      for (let v = 0; v < 4; v++) {
+        const g = gain(0, swell[v]); outs.push(g);
+        osc.push((['triangle', 'sawtooth'] as const).map((type, i) => { const o = c.createOscillator(); o.type = type; o.detune.value = i ? 1.5 : -1.5; o.connect(i ? gain(0.3, g) : g); o.start(now); return o; }));
+      }
+      this.banks.push({ outs, osc });
     }
-    this.echo = c.createDelay(1); this.echo.delayTime.value = 0.42;
-    const back = filter('lowpass', 1500, 0.3, gain(0.45, this.echo)); this.echo.connect(back); this.echo.connect(gain(0.6, this.bus));
+    this.echo = c.createDelay(2);
+    const back = filter('lowpass', 1300, 0.3, gain(0.2, this.echo)); this.echo.connect(back); this.echo.connect(gain(0.32, this.bus));
   }
 
   /** `k` 0 to 1: how far into the map it is. Later waves sound more urgent. */
   set(mood: Mood, k = 0): void {
-    const t = this.ctx.currentTime, s = SCENES[mood], fresh = mood !== this.mood || !this.chordAt;
+    const t = this.ctx.currentTime, s = SCENES[mood], fresh = mood !== this.mood || !this.started;
     this.mood = mood; this.k = k;
     const slow = mood === 'wave' ? 0.6 : 1.3;
     this.pad.gain.setTargetAtTime(s.pad, t, slow);
     this.low.frequency.setTargetAtTime(s.bright * (1 + 0.5 * k), t, slow);
-    if (fresh) {
-      for (const v of this.voices) for (const o of v) o.frequency.cancelScheduledValues(t); // the old mood's next chord may already be written
-      this.chord = 0; this.chordAt = t + 0.05; this.blipAt = t + rnd(1.5, 3); this.stepAt = t + 0.6; this.step = 0;
+    if (!fresh) return;
+    if (this.changed > t) { // the old mood's next chord is written but hasn't sounded: take it back
+      for (const b of this.banks) for (const g of b.outs) g.gain.cancelScheduledValues(this.changed);
+      for (const o of this.banks[this.on].osc.flat()) o.frequency.cancelScheduledValues(this.changed);
+      this.on ^= 1;
     }
+    this.started = true; this.step = 0; this.at = t + 0.12;
+    this.echo.delayTime.setValueAtTime(s.step * 2, t); // the echo lands on the beat too
   }
 
   /** Overall level: 1 playing, less while paused, 0 muted. */
@@ -70,33 +98,38 @@ export class Ambience {
   /** Writes everything due before `until` (context time). */
   advance(until: number): void {
     const s = SCENES[this.mood], now = this.ctx.currentTime;
-    if (!this.chordAt) return;
-    // it was muted for a while: carry on from here instead of playing all it missed at once
-    if (this.chordAt < now - s.hold) this.chordAt = now;
-    if (this.blipAt < now) this.blipAt = now + rnd(0.3, 1.5);
-    while (this.chordAt < until) {
-      const c = s.chords[this.chord++ % s.chords.length], slide = this.mood === 'lost' ? 1.4 : 0.35;
-      this.voices.forEach((v, i) => v.forEach((o) => o.frequency.setTargetAtTime(hz(c[i]), Math.max(now, this.chordAt), slide)));
-      this.chordAt += s.hold;
-    }
-    const notes = s.chords[Math.max(0, this.chord - 1) % s.chords.length];
-    while (this.blipAt < until) {
-      if (s.blip) for (let i = 0, n = Math.random() < 0.35 ? 3 : 1; i < n; i++) this.note(this.blipAt + i * 0.14, 'sine', hz(notes[Math.floor(rnd(0, 4))] + 12), 0.5, s.blip * rnd(0.5, 1), true);
-      this.blipAt += rnd(s.gap * 0.35, s.gap);
-    }
-    if (this.stepAt < now) this.stepAt = now + 0.05;
-    while (this.stepAt < until) {
-      const b = BEAT[this.step++ % BEAT.length] * s.pulse * (0.65 + 0.6 * this.k);
-      if (b) this.note(this.stepAt, 'triangle', hz(notes[0]), 0.26, b, false);
-      this.stepAt += STEP;
+    if (!this.started) return;
+    if (this.at < now) this.at = now + 0.03; // it was muted or away: carry on from here instead of playing all it missed at once
+    for (; this.at < until; this.at += s.step, this.step++) {
+      const i = this.step % BAR, bar = Math.floor(this.step / BAR);
+      if (i === 0) {
+        this.change(s.chords[bar % s.chords.length], this.at);
+        this.phrase = [];
+        if (s.tune && (bar > 0 || this.mood === 'won') && Math.random() < s.often) { let n = Math.floor(Math.random() * (PHRASES.length - 1)); if (n >= this.said) n++; this.said = n; this.phrase = PHRASES[n]; }
+      }
+      for (const [at, n] of this.phrase) if (at === i) this.note(this.at, hz(this.notes[n] + 12), 1.1, s.tune * (i ? 0.85 : 1), true);
+      const b = BEAT[i % BEAT.length] * s.pulse * (0.65 + 0.6 * this.k);
+      if (b) this.note(this.at, hz(this.notes[0]), 0.26, b, false);
     }
   }
 
-  private note(t: number, type: OscillatorType, f: number, dur: number, vol: number, echo: boolean): void {
-    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
-    o.type = type; o.frequency.value = f;
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(this.bus); if (echo) g.connect(this.echo);
-    o.start(t); o.stop(t + dur + 0.05);
+  /** The next chord fades in on the resting voices while the last one fades out. */
+  private change(notes: number[], t: number): void {
+    const old = this.banks[this.on], next = this.banks[(this.on ^= 1)];
+    this.notes = notes; this.changed = t;
+    next.osc.forEach((v, i) => v.forEach((o) => o.frequency.setValueAtTime(hz(notes[i]), t)));
+    for (const g of next.outs) g.gain.setTargetAtTime(1, t, 0.3);
+    for (const g of old.outs) g.gain.setTargetAtTime(0, t, 0.3);
+  }
+
+  /** A soft pluck (with a trace of its octave, so it isn't a bare beep) or, dry and short, the pulse. */
+  private note(t: number, f: number, dur: number, vol: number, tune: boolean): void {
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); g.gain.linearRampToValueAtTime(0, t + dur + 0.02);
+    g.connect(this.bus); if (tune) g.connect(this.echo);
+    for (const [k, v] of tune ? [[1, 1], [2, 0.12]] : [[1, 1]]) {
+      const o = this.ctx.createOscillator(), a = this.ctx.createGain(); o.type = tune ? 'sine' : 'triangle'; o.frequency.value = f * k; a.gain.value = v;
+      o.connect(a); a.connect(g); o.start(t); o.stop(t + dur + 0.05);
+    }
   }
 }

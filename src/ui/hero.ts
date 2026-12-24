@@ -23,7 +23,7 @@ export const HERO: LevelData = {
     '....##........##..',
   ],
   paths: [[[0, 7], [14, 7], [14, 2], [8, 2], [8, 4], [10, 4]]],
-  waves: Array.from({ length: 60 }, (_, k) => WAVES[k % WAVES.length]),
+  waves: Array.from({ length: 900 }, (_, k) => WAVES[k % WAVES.length]),
 };
 
 /** What stands where, in the order it goes up. */
@@ -38,8 +38,10 @@ const CAST: [TowerKind, number, number, string[]][] = [
 export class HeroDirector {
   private k = 0;
   private beats = 0;
+  /** `ready` says whether tower `k`'s model is built: putting it up before that would freeze the picture. */
+  constructor(private ready: (k: number) => boolean) {}
   act(sim: Sim): void {
-    if (this.beats++ % 2 === 0 && this.k < CAST.length) {
+    if (this.beats++ % 2 === 0 && this.k < CAST.length && this.ready(this.k)) {
       const [kind, x, y, ups] = CAST[this.k++];
       const t = sim.place(kind, x, y);
       if (t) for (const u of ups) sim.upgrade(t, u);

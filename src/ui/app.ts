@@ -65,8 +65,8 @@ export class App {
 
   /** Works out the tower models one at a time while a menu is up, so the first placement doesn't hitch. */
   private warm(): void {
-    const next = () => { if (this.renderer.warm()) setTimeout(next, 60); };
-    setTimeout(next, 500);
+    const next = () => { if (this.renderer.warm()) setTimeout(next, 30); };
+    setTimeout(next, 30); // the title's own towers come first
   }
 
   private stopPlay(): void {

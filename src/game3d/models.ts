@@ -6,6 +6,7 @@ import { Jammer } from '../render3d/jammer';
 import { PanopticonBlockout, RemoteRailgun, SandboxMortar } from '../render3d/blockouts';
 import type { Tower3D } from '../render3d/core';
 import { buildMerged, prepare } from '../render3d/merge';
+export { freeModel } from '../render3d/merge';
 
 export const BUILD: Record<string, () => Tower3D> = {
   inspector1: () => new Inspector(1), inspector2: () => new Inspector(2), inspector3: () => new Inspector(3), inspector4: () => new PanopticonBlockout(),
