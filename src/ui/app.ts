@@ -102,14 +102,23 @@ export class App {
     void update(); // between maps is the safe moment to pick up a new version
     this.demo();
     getSound().scene('title');
-    this.show(h('div', { class: 'screen title' },
+    const row = h('div', { class: 'row' },
+      this.btn('Play', 'primary big', () => { this.goFullscreen(); this.wipe(() => this.brief(this.level)); }));
+    // No browser plays sound before the first tap. Asking for one here is what lets the title have music.
+    const gate = this.save.sound && !getSound().live;
+    const start = h('div', { class: 'taphint' }, `${isTouch() ? 'Tap' : 'Click'} to start`);
+    const screen = h('div', { class: 'screen title' },
       h('div', { class: 'logo', 'data-text': 'TECHNO' },
         h('span', { class: 'l1', 'data-text': 'TECHNO' }, 'TECHNO'),
         h('span', { class: 'l2' }, 'TOWER DEFENSE')),
-      h('div', { class: 'row' },
-        this.btn('Play', 'primary big', () => { this.goFullscreen(); this.wipe(() => this.brief(this.level)); })),
+      gate ? start : row,
       this.soundToggle(),
-    ));
+    );
+    if (gate) {
+      const go = () => { window.removeEventListener('keydown', go); if (start.isConnected) { start.replaceWith(row); this.click(); } };
+      screen.addEventListener('click', go); window.addEventListener('keydown', go);
+    }
+    this.show(screen);
   }
 
   /** Phones lose a lot of height to browser chrome in landscape; ask for fullscreen where allowed. */
@@ -191,7 +200,7 @@ export class App {
     const p = this.play, snd = getSound();
     if (!p || this.tape) return;
     p.setPaused(true);
-    snd.hush(true);
+    snd.hush(true, !document.hidden); // paused by leaving the app: no buzz, on the way out or on coming back
     if (!document.hidden) snd.play('pause');
     const end = () => { this.tape?.(); this.tape = null; };
     this.tape = showTape({

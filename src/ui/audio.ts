@@ -28,9 +28,12 @@ export class Sound {
 
   /** What the ambience should sound like, and how far into the map it is (0 to 1). Kept until audio is allowed to start. */
   scene(mood: Mood, depth = 0): void { this.mood = mood; this.depth = depth; this.hushed = false; this.amb?.set(mood, depth); this.level(); }
-  /** Paused: the ambience stops and the tape's buzz takes over. */
-  hush(v: boolean): void { this.hushed = v; this.level(); }
-  private level(): void { this.amb?.level(this.on && !this.hushed ? 1 : 0); this.hum?.level(this.on && this.hushed ? 1 : 0); }
+  /** Paused: the ambience stops and the tape's buzz takes over, unless `buzz` is off. */
+  hush(v: boolean, buzz = true): void { this.hushed = v; this.buzz = buzz; this.level(); }
+  private buzz = true;
+  /** Whether anything can be heard yet: nothing can before the first tap. */
+  get live(): boolean { return this.ctx?.state === 'running'; }
+  private level(): void { this.amb?.level(this.on && !this.hushed ? 1 : 0); this.hum?.level(this.on && this.hushed && this.buzz ? 1 : 0); }
 
   /** The app was away since this context was made: iOS may never let it sound again, even if it says it's running. */
   private stale = false;
@@ -41,6 +44,14 @@ export class Sound {
     for (const k of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(k, (e) => this.unlock(e), { capture: true });
     document.addEventListener('visibilitychange', () => (document.hidden ? this.sleep() : this.wake()));
     window.addEventListener('pageshow', () => this.wake());
+    window.addEventListener('pagehide', () => this.sleep());
+    // iOS can stop the audio before the page hears it's hidden, and what was playing then gets stuck as a buzz. So on
+    // touch screens go quiet at the first hint: losing focus, or the system taking over a swipe that began at an edge.
+    let edge = false;
+    window.addEventListener('pointerdown', (e) => { const m = 44; edge = e.pointerType === 'touch' && (e.clientY > window.innerHeight - m || e.clientY < m || e.clientX < m || e.clientX > window.innerWidth - m); }, { capture: true });
+    window.addEventListener('pointercancel', () => { if (edge) this.duck(); }, { capture: true });
+    window.addEventListener('blur', () => { if (matchMedia('(pointer: coarse)').matches) this.duck(); });
+    window.addEventListener('focus', () => this.wake());
     setInterval(() => { if (this.amb && this.on && !this.hushed && this.ctx?.state === 'running') this.amb.advance(this.ctx.currentTime + 0.9); }, 300);
   }
 
@@ -58,6 +69,9 @@ export class Sound {
     this.fade(0, 0.02);
     setTimeout(() => { if (document.hidden && this.ctx?.state === 'running') void this.ctx.suspend().catch(() => {}); }, 80);
   }
+  /** Quiet at once, in case the app is about to leave; back if it didn't. */
+  private duck(): void { this.fade(0, 0.02); clearTimeout(this.back); this.back = setTimeout(() => this.wake(), 1500); }
+  private back: ReturnType<typeof setTimeout> | undefined;
   private fade(to: number, over: number): void {
     const g = this.master?.gain, t = this.ctx?.currentTime ?? 0; if (!g) return;
     g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(to, t + over);

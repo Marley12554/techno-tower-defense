@@ -79,7 +79,7 @@ export class Ambience {
   set(mood: Mood, k = 0): void {
     const t = this.ctx.currentTime, s = SCENES[mood], fresh = mood !== this.mood || !this.started;
     this.mood = mood; this.k = k;
-    const slow = mood === 'wave' ? 0.6 : 1.3;
+    const slow = mood === 'wave' || !this.started ? 0.6 : 1.3;
     this.pad.gain.setTargetAtTime(s.pad, t, slow);
     this.low.frequency.setTargetAtTime(s.bright * (1 + 0.5 * k), t, slow);
     if (!fresh) return;
@@ -105,7 +105,7 @@ export class Ambience {
       if (i === 0) {
         this.change(s.chords[bar % s.chords.length], this.at);
         this.phrase = [];
-        if (s.tune && (bar > 0 || this.mood === 'won') && Math.random() < s.often) { let n = Math.floor(Math.random() * (PHRASES.length - 1)); if (n >= this.said) n++; this.said = n; this.phrase = PHRASES[n]; }
+        if (s.tune && (bar > 0 || this.mood === 'won' || this.mood === 'title') && Math.random() < s.often) { let n = Math.floor(Math.random() * (PHRASES.length - 1)); if (n >= this.said) n++; this.said = n; this.phrase = PHRASES[n]; }
       }
       for (const [at, n] of this.phrase) if (at === i) this.note(this.at, hz(this.notes[n] + 12), 1.1, s.tune * (i ? 0.85 : 1), true);
       const b = BEAT[i % BEAT.length] * s.pulse * (0.65 + 0.6 * this.k);
